@@ -1,16 +1,15 @@
 /**
  * Auto-Apply Runner — drives the existing console auto-apply scripts with Playwright,
- * so no more F12 + paste: it injects indeed-auto-apply.js / wellfound-auto-apply.js
+ * so no more F12 + paste: it injects the Indeed or Naukri apply script
  * into the page automatically on every load (that IS the "paste again" step).
  *
  * Usage:
  *   node auto-apply-runner.js indeed login      one-time: visible Chrome opens — log in manually, then close the window
  *   node auto-apply-runner.js indeed            dry run: fills everything, never submits
  *   node auto-apply-runner.js indeed --live     applies for real
- *   node auto-apply-runner.js wellfound [login|--live]
  *
- * Each run picks a random target of 10–25 applications (2 sites ≈ 20–50/day),
- * keeps Chrome visible for manual runs, and stops after the target or 100 minutes.
+ * Each site is capped at 30 applications per command and per day, keeps Chrome
+ * visible for manual runs, and stops after the target or 100 minutes.
  */
 const path = require('path');
 const fs = require('fs');
@@ -65,34 +64,6 @@ const SITES = {
     perRun: 30,
     emailExternalSites: true,
   },
-  wellfound: {
-    script: 'wellfound-auto-apply.js',
-    profile: '.wellfound-chrome-profile',
-    // /jobs alone dead-ends at 19 listings; the role pages carry the real inventory
-    // (measured 2026-08-12). Same list the console script walks internally.
-    searches: [
-      'https://wellfound.com/jobs',
-      'https://wellfound.com/role/l/software-engineer/india',
-      'https://wellfound.com/role/r/software-engineer',
-      'https://wellfound.com/role/r/backend-engineer',
-      'https://wellfound.com/role/r/full-stack-engineer',
-      'https://wellfound.com/role/r/frontend-engineer',
-      'https://wellfound.com/role/r/mobile-engineer',
-    ],
-    loginUrl: 'https://wellfound.com/login',
-    // Wellfound's own record of what was submitted. Checked after every live apply:
-    // the in-page "Applied" stamp only reflects the DOM the apply flow just touched,
-    // so it cannot tell a real submission from one that looked fine and never
-    // registered. /jobs/applied redirects here.
-    appliedListUrl: 'https://wellfound.com/jobs/applications',
-    injectOn: (url) => /wellfound\.com/.test(url),
-    submittedRe: /application sent|DRY_RUN — would click/i,
-    // The wellfound script manages its own per-day seen-list under its own key
-    // (wfAutoApplySeen), so the runner has no key to reset here.
-    storeKey: null,
-    dailyCap: 50,
-    perRun: 10, // 10 per hourly run; the 50/day cap still decides when the day ends
-  },
   naukri: {
     script: 'naukri-auto-apply.js',
     // Use the same persisted login as Naukri profile refresh. This avoids showing a
@@ -118,7 +89,7 @@ const SITES = {
 
 const site = SITES[SITE_ARG];
 if (!site) {
-  console.log('Usage: node auto-apply-runner.js <indeed|wellfound|naukri> [login|--live] [--show|--hide|--minimize] [--scheduled]');
+  console.log('Usage: node auto-apply-runner.js <indeed|naukri> [login|--live] [--show|--hide|--minimize] [--scheduled]');
   process.exit(1);
 }
 
@@ -247,9 +218,6 @@ function logApplication(job) {
 
 // Patch the console script: our DRY_RUN flag, our per-run target, and a busy-guard
 // so a second injection while one is still running becomes a no-op.
-// The job set lives HERE, in Node, not in the page: wellfound's role/job pages do not
-// share localStorage with the /jobs feed across navigations (measured 2026-08-12 — the
-// stored list kept resetting to 1), so the script re-opened the same job every cycle.
 const seenJobs = new Set(); // /jobs/<id>-slug of every job already opened this run
 function buildInjection(extraConfig = {}) {
   const raw = fs
@@ -359,9 +327,6 @@ function buildInjection(extraConfig = {}) {
   let pendingJob = null; // details of the job currently being applied to, for the CSV
   const externalQueue = [];              // "Apply on company site" jobs, handled in Node
   const externalRetryAt = new Map();
-  // Tabs opened purely to read the site's applied-list. They are on the same origin as
-  // the feed, so without this the supervisor would inject the apply script into them.
-  const VERIFY_PAGES = new Set();
   const externalSeen = new Set();
   const extStats = { applied: 0, skipped: 0, failed: 0 };
   let searchExhausted = false;
@@ -399,86 +364,6 @@ function buildInjection(extraConfig = {}) {
       }
       log(`   recorded company URL: ${res.externalUrl}`);
       extStats.skipped++;
-    }
-  }
-
-  /**
-   * Look the job up in the site's own applied-list after submitting it.
-   * Returns 'verified' | 'missing' | 'unknown' ('unknown' when the check itself could
-   * not run, which must never be reported as a failed application).
-   * Opens its own tab, registered in VERIFY_PAGES so the apply script is not injected
-   * into it, and always closes it.
-   */
-  /**
-   * Every /jobs/<id>-slug currently listed on the site's applied page.
-   * Best-effort: an empty list simply means no seeding, never a failed run.
-   */
-  async function collectAppliedSlugs(context) {
-    if (!site.appliedListUrl || !context) return [];
-    let page;
-    try {
-      page = await context.newPage();
-      VERIFY_PAGES.add(page);
-      await page.goto(site.appliedListUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      await page.waitForFunction(
-        () => /Ongoing|Archived|No applications/i.test(document.body.innerText),
-        { timeout: 30000 }
-      ).catch(() => {});
-      await page.waitForTimeout(2500);
-      // Applied rows link as /jobs/applications/<applicationId>-<jobId>; the job id is
-      // the second number. An earlier version matched /jobs/<digits>, which never fires
-      // on this page and silently seeded nothing.
-      return await page.evaluate(() =>
-        [...new Set([...document.querySelectorAll('a[href*="/jobs/applications/"]')]
-          .map((a) => (a.getAttribute('href') || '').match(/\/jobs\/applications\/\d+-(\d+)/))
-          .filter(Boolean).map((m) => '/jobs/' + m[1]))]
-      );
-    } catch (e) {
-      log(`  (could not read applied list: ${String(e.message || e).split(String.fromCharCode(10))[0].slice(0, 80)})`);
-      return [];
-    } finally {
-      if (page) { VERIFY_PAGES.delete(page); await page.close().catch(() => {}); }
-    }
-  }
-
-  async function verifyInAppliedList(job, context) {
-    if (!site.appliedListUrl || !job || !context) return 'unknown';
-    let page;
-    try {
-      // The browser context is taken from the caller's page: `ctx` is created inside
-      // session() and is not in scope here, which made every verification throw
-      // "ctx is not defined" and report a real application as unverified.
-      page = await context.newPage();
-      VERIFY_PAGES.add(page);
-      await page.goto(site.appliedListUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      // the list is client-rendered; wait for a row to exist rather than a fixed sleep
-      await page.waitForFunction(
-        () => /Ongoing|Archived|No applications/i.test(document.body.innerText),
-        { timeout: 30000 }
-      ).catch(() => {});
-      await page.waitForTimeout(2500);
-      const id = ((job.link || '').match(/\/jobs\/(\d+)/) || [])[1] || '';
-      const company = (job.company || '').trim();
-      return await page.evaluate(([id, company]) => {
-        const html = document.body.innerHTML;
-        const text = document.body.innerText;
-        if (!/Ongoing|Archived|No applications/i.test(text)) return 'unknown'; // page never rendered
-        // The job id is the strongest signal; the company name is the fallback for
-        // rows that link by slug only.
-        if (id && html.includes(id)) return 'verified';
-        // Plain substring match: a company name is literal text, and building a
-        // regex from it only invited escaping bugs.
-        if (company.length > 2 && text.toLowerCase().includes(company.toLowerCase())) return 'verified';
-        if (!id && !company) return 'unknown'; // nothing to match on
-        return 'missing';
-      }, [id, company]);
-    } catch (e) {
-      // Say why. A bare "unavailable" gave no way to tell a slow page from a tab that
-      // had been closed out from under the check.
-      log(`  (verification error: ${String(e.message || e).split('\n')[0].slice(0, 90)})`);
-      return 'unknown';
-    } finally {
-      if (page) { VERIFY_PAGES.delete(page); await page.close().catch(() => {}); }
     }
   }
 
@@ -555,7 +440,7 @@ function buildInjection(extraConfig = {}) {
         page.screenshot({ path: path.join(__dirname, `blocked-step-${SITE_ARG}.png`) }).catch(() => {});
       }
 
-      // "▶ Applying: <title> @ <company>" (wellfound) / "▶ Opening: <title>" (indeed)
+      // "▶ Opening: <title>" from Indeed or Naukri.
       const m = clean.match(/▶ (?:Applying|Opening)[^:]*: (.+)/);
       if (m) {
         const [main, link, cardSalary] = m[1].split(' | ');
@@ -587,7 +472,7 @@ function buildInjection(extraConfig = {}) {
             pendingJob.jd = d.jd;
             pendingJob.skills = matchSkills(pendingJob.title + ' ' + d.jd);
           }).catch(() => {});
-        }, SITE_ARG === 'indeed' ? 6000 : 2000); // indeed pane loads slower; wellfound modal closes fast
+        }, SITE_ARG === 'indeed' ? 6000 : 2000); // indeed pane loads slower
       }
 
       // "🔗 EXTERNAL | <title> | <href>" — record it and skip the company form,
@@ -627,21 +512,12 @@ function buildInjection(extraConfig = {}) {
         if (LIVE) { // dry runs don't pollute the CSV or the daily count
           bumpDayCount();
           const job = pendingJob || { title: 'unknown' };
-          // Verify against the site's own applied-list before writing the CSV row, so
-          // the CSV records what actually registered rather than what we hoped did.
-          verifyInAppliedList(job, page.context()).then((v) => {
-            job.verified = v;
-            if (v === 'verified') log(`  ✔ verified — job is in ${SITE_ARG}'s applied list`);
-            else if (v === 'missing') log(`  ❌ NOT in ${SITE_ARG}'s applied list — the submission did not register`);
-            else log('  ? verification unavailable — CSV row marked unverified');
-            try { logApplication(job); } catch (e) { log('CSV write failed: ' + e.message); }
-          });
+          try { logApplication(job); } catch (e) { log('CSV write failed: ' + e.message); }
         }
         pendingJob = null;
       }
     });
     page.on('load', async () => {
-      if (VERIFY_PAGES.has(page)) return; // verification tab: same origin, must stay untouched
       if (!site.injectOn(page.url())) return;
       lastActivity = Date.now();
       // daily reset of the console script's submit counter (persists in localStorage)
@@ -668,19 +544,6 @@ function buildInjection(extraConfig = {}) {
   const ctx = await launch();
   await tuckAway(ctx);
 
-  // Seed the seen-list from the site's own applied list. The in-page list lives in
-  // localStorage that wellfound's role/job pages do not share across navigations, and
-  // Node's copy resets whenever the browser is reopened — so a restarted run walked
-  // straight back into jobs it had already applied to (observed re-opening the Edmo
-  // job it applied to 20 minutes earlier). Those cost a full cycle each and produce
-  // no application, which then trips the "3 fruitless cycles" restart, which resets
-  // the list again. Seeding from the authoritative list breaks that loop.
-  if (site.appliedListUrl && !LOGIN_MODE) {
-    const before = seenJobs.size;
-    const found = await collectAppliedSlugs(ctx);
-    for (const slug of found) seenJobs.add(slug);
-    if (seenJobs.size > before) log(`Seeded ${seenJobs.size - before} already-applied jobs from ${site.appliedListUrl}`);
-  }
   const mainPage = ctx.pages()[0] || (await ctx.newPage());
   searchIdx = 0;
   lastActivity = Date.now();
@@ -707,10 +570,6 @@ function buildInjection(extraConfig = {}) {
     const pages = ctx.pages();
     let anyBusy = false;
     for (const p of pages) {
-      // A verification tab is same-origin with the feed, so both close-rules below
-      // match it. Closing it mid-check made verifyInAppliedList() throw and report
-      // "verification unavailable" for an application that had in fact registered.
-      if (VERIFY_PAGES.has(p)) continue;
       if (await isBusy(p)) anyBusy = true;
       // Close an Indeed Easy Apply tab only after its injected form flow has ended.
       const url = p.url();

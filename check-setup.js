@@ -108,7 +108,6 @@ function checkAnswers() {
   ];
   for (const [file, marker, label] of [
     ["naukri-auto-apply.js", "const QA_BANK = [", "naukri answers"],
-    ["wellfound-auto-apply.js", "const QA_BANK = [", "wellfound answers"],
   ]) {
     try {
       const bank = bankFrom(file, marker);
@@ -150,43 +149,6 @@ function checkAnswers() {
   }
 }
 
-function checkCoverLetter() {
-  try {
-    const src = fs.readFileSync(
-      path.join(__dirname, "wellfound-auto-apply.js"),
-      "utf8",
-    );
-    const start = src.indexOf("function coverLetter(");
-    let i = src.indexOf("{", start),
-      d = 0,
-      end = -1;
-    for (let j = i; j < src.length; j++) {
-      if (src[j] === "{") d++;
-      else if (src[j] === "}") {
-        d--;
-        if (!d) {
-          end = j;
-          break;
-        }
-      }
-    }
-    const { CV } = require("./config");
-    const letter = new Function(
-      "CV",
-      "return (" + src.slice(start, end + 1) + ");",
-    )(CV)("Acme", "Full Stack Engineer");
-    const bad = /undefined|null|First key achievement/.test(letter);
-    bad
-      ? fail("cover letter", "contains placeholder or undefined text")
-      : pass(
-          "cover letter",
-          `${letter.length} chars, mentions Acme and the role`,
-        );
-  } catch (e) {
-    fail("cover letter", e.message);
-  }
-}
-
 // ------------------------------------------------------------------ housekeeping
 function checkFiles() {
   fs.existsSync(path.join(__dirname, "node_modules"))
@@ -207,7 +169,7 @@ function checkFiles() {
       )
     : warn("applications.csv", "older file without the Verified column");
 
-  for (const site of ["naukri", "wellfound"]) {
+  for (const site of ["naukri", "indeed"]) {
     const f = path.join(__dirname, `apply-state-${site}.json`);
     if (!fs.existsSync(f)) {
       warn(`${site} daily count`, "no state file yet");
@@ -233,10 +195,10 @@ async function checkSessions() {
       "naukri profile session",
     ],
     [
-      ".wellfound-chrome-profile",
-      "https://wellfound.com/jobs",
-      /Applied|Messages|Profile/i,
-      "wellfound session",
+      ".indeed-chrome-profile",
+      "https://in.indeed.com/jobs?q=software+engineer&l=Your City%2C+Maharashtra",
+      /Find jobs|Job search|jobs in Your City/i,
+      "indeed session",
     ],
   ];
   for (const [dir, url, ok, label] of targets) {
@@ -278,41 +240,6 @@ async function checkSessions() {
         ? pass(label, "logged in")
         : fail(label, "looks logged out — run the login step");
 
-      if (dir === ".wellfound-chrome-profile") {
-        await page.goto("https://wellfound.com/jobs/applications", {
-          waitUntil: "domcontentloaded",
-          timeout: 45000,
-        });
-        await page
-          .waitForFunction(
-            () =>
-              /Ongoing|Archived|No applications/i.test(document.body.innerText),
-            { timeout: 30000 },
-          )
-          .catch(() => {});
-        await page.waitForTimeout(2500);
-        const ids = await page.evaluate(() => [
-          ...new Set(
-            [...document.querySelectorAll('a[href*="/jobs/applications/"]')]
-              .map((a) =>
-                (a.getAttribute("href") || "").match(
-                  /\/jobs\/applications\/\d+-(\d+)/,
-                ),
-              )
-              .filter(Boolean)
-              .map((m) => m[1]),
-          ),
-        ]);
-        ids.length
-          ? pass(
-              "wellfound applied list",
-              `${ids.length} applications readable (used for verification + seeding)`,
-            )
-          : fail(
-              "wellfound applied list",
-              "no applications parsed — verification would not work",
-            );
-      }
     } catch (e) {
       fail(label, e.message.split("\n")[0].slice(0, 90));
     } finally {
@@ -326,7 +253,6 @@ async function checkSessions() {
   console.log("Checking setup...\n");
   checkConfig();
   checkAnswers();
-  checkCoverLetter();
   checkFiles();
   if (!QUICK) await checkSessions();
   else warn("browser checks", "skipped (--quick)");

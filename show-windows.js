@@ -6,7 +6,7 @@
  * so there is nothing to click when you want to watch one.
  *
  *   node show-windows.js                  show every automation browser, and keep it shown
- *   node show-windows.js wellfound        show just one (naukri | wellfound | indeed | refresh)
+ *   node show-windows.js indeed           show just one (naukri | indeed | refresh)
  *   node show-windows.js --hide           hide them again and resume automatic hiding
  *
  * Showing writes a flag file (.show-windows) that pauses the hide sweep, otherwise a
@@ -22,7 +22,6 @@ const {
 
 const PROFILES = {
   naukri: ".naukri-chrome-profile",
-  wellfound: ".wellfound-chrome-profile",
   indeed: ".indeed-chrome-profile",
   refresh: ".naukri-chrome-profile", // the hourly profile-refresh browser
 };

@@ -1,314 +1,119 @@
 # Auto-Apply
 
-Job-application automation for **Naukri**, **Wellfound** and **Indeed**, plus an
-hourly **Naukri profile refresh** that keeps your profile at the top of recruiter
-searches. Everything runs locally in Chrome via Playwright, and every personal
-detail lives in `.env` — nothing is hard-coded in the scripts.
+Local Playwright automation for **Naukri** and **Indeed**, Naukri profile
+refresh, and emailing captured company-site job links through **Gmail**.
+Personal details are loaded from `.env`.
 
-| What | Entry point |
+## Quick commands
+
+Run these from the project folder:
+
+| Task | Command |
 |---|---|
-| Keep the Naukri profile "recently updated" (hourly) | `node naukri-profile-refresh.js` |
-| Auto-apply on Naukri | `npm run naukri` |
-| Auto-apply on Wellfound | `node auto-apply-runner.js wellfound` |
-| Auto-apply on Indeed | `npm run indeed` |
+| Refresh Naukri profile | `npm run refresh` |
+| Sign in to Naukri auto-apply | `npm run login:naukri` |
+| Sign in to Indeed | `npm run login:indeed` |
+| Apply on Naukri (live) | `npm run naukri` |
+| Preview Naukri applications | `npm run naukri:dry` |
+| Apply on Indeed (live) | `npm run indeed` |
+| Preview Indeed applications | `npm run indeed:dry` |
+| Send changed external-jobs CSV with Gmail | `npm run mail:external-sites` |
+| Force-send the CSV with Gmail | `npm run mail:send` |
+| Check configuration and browser sessions | `node check-setup.js` |
+| Check configuration without opening browsers | `node check-setup.js --quick` |
 
-Wellfound starts in **DRY RUN** mode. The `npm run naukri` and `npm run indeed`
-shortcuts apply to jobs; use `npm run naukri:dry` or `npm run indeed:dry` to inspect
-results without submitting.
-
----
-
-# Part 1 — Naukri profile refresh
-
-Keeps your Naukri profile "recently updated" — recruiters see fresh profiles first.
-Every run it cycles trailing dots on your **resume headline** ("" -> "." -> ".." -> ""),
-which counts as a profile update on Naukri, and re-uploads your resume PDF whenever
-the profile's "Uploaded on" date is not today. Schedule it hourly and forget about it.
-
-- Logs in automatically with your **Google account** (session is saved after the first login).
-- Runs in an off-screen Chrome window (Naukri blocks headless browsers).
-- Verifies the save actually stuck on the server before reporting success.
-- Re-uploads the resume daily; pass `--force-cv` to re-upload even when the date is already today.
-- All personal data lives in `.env` — nothing sensitive is in the code.
-
-## Requirements
-
-- Windows 10/11 (uses Task Scheduler for the hourly run)
-- [Node.js](https://nodejs.org/) 18+
-- Google Chrome installed
-- A Naukri account that signs in with Google
+The `naukri` and `indeed` commands are **live**. The `:dry` commands fill the
+application flow without submitting. Each platform is limited to 30 applications
+per command and 30 per day. Daily counts persist in `apply-state-naukri.json`
+and `apply-state-indeed.json`.
 
 ## Setup
 
-**1. Clone and install:**
+Requirements: Windows 10/11, Node.js 18+, Google Chrome, and accounts on the
+platforms you plan to use.
 
 ```powershell
 git clone https://github.com/repository-owner/naukri_update.git
 cd naukri_update
 npm install
-```
-
-**2. Create your `.env`:**
-
-```powershell
 copy .env.example .env
 ```
 
-Open `.env` and fill in at least:
+Edit `.env` and set your identity/profile details, `GOOGLE_EMAIL`,
+`NAUKRI_PROFILE_URL`, `RESUME_FILE`, and `EXTERNAL_SITES_EMAIL`. The `.env` file
+is git-ignored; do not share it. The optional `GEMINI_KEY` is used for unmatched
+application questions.
 
-| Variable | What it is |
-|---|---|
-| `GOOGLE_EMAIL` | The Google account your Naukri profile uses |
-| `GOOGLE_PASSWORD` | Its password (used only for the automated sign-in) |
-| `NAUKRI_PROFILE_URL` | Your Naukri profile page — the default `https://www.naukri.com/mnjuser/profile` works for every account |
-| `RESUME_FILE` | Resume PDF re-uploaded to the profile daily — filename relative to this folder, or an absolute path |
+### Sign in
 
-`.env` is git-ignored, so your credentials never get pushed.
-
-**3. First login (one time, visible browser):**
+Run each login command once. A visible Chrome window opens; complete any login,
+CAPTCHA, or verification prompt, then close the window to save the session.
 
 ```powershell
-node naukri-profile-refresh.js login
+npm run login:naukri
+npm run login:indeed
 ```
 
-A Chrome window opens and signs in with Google. If Google asks for 2-step
-verification, approve it once — the session is saved to `.naukri-chrome-profile/`
-and reused by every later run.
-
-**4. Test a silent run:**
+Naukri profile refresh uses the same saved Naukri session:
 
 ```powershell
-node naukri-profile-refresh.js
+npm run login
+npm run refresh
 ```
 
-Check `naukri-refresh.log` — you should see a line like:
+The refresh command cycles the trailing punctuation in the resume headline and
+re-uploads the configured resume when its profile upload date is not today.
+Use `node naukri-profile-refresh.js --force-cv` to force a resume upload.
 
-```
-[27/7/2026, 1:05:12 pm] OK: headline dot 1 added (verified), cv up-to-date → "AI Full Stack Developer | ..."
-```
+## Job application behavior
 
-## Run it hourly (Task Scheduler)
+Both platforms search jobs in Your City and automatically save successful live
+applications to `applications.csv`.
 
-Run this once in PowerShell (adjust the path to where you cloned the repo):
+- **Naukri** searches Full Stack Developer roles. It skips jobs posted 21 or
+  more days ago, jobs requiring over 2 years of experience, and jobs already
+  applied to. It advances through result pages. Company-site Apply links are
+  opened to capture their destination; those external forms are not submitted.
+- **Indeed** searches Software Engineer roles. It skips jobs posted 14 or more
+  days ago and advances through result pages. It uses Indeed Apply when
+  available. Company-site Apply links are captured but not submitted; when no
+  Apply control is available, the job URL is recorded instead.
+- Listings without readable posting age or experience details are not rejected
+  solely because that information is missing.
 
-```powershell
-$repo = "C:\path\to\auto-apply"
-$action  = New-ScheduledTaskAction -Execute "node.exe" -Argument "`"$repo\naukri-profile-refresh.js`"" -WorkingDirectory $repo
-$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Hours 1)
-Register-ScheduledTask -TaskName "NaukriProfileRefresh" -Action $action -Trigger $trigger -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
-```
+Captured external links are stored in `external-sites.csv` with the platform,
+job title, source job link, and company Apply URL. Naukri and Indeed runs
+automatically attempt to email this file to `EXTERNAL_SITES_EMAIL` using Gmail.
+Gmail opens in a visible Chrome window and uses the persistent
+`.gmail-chrome-profile` session; sign in manually if prompted.
 
-That's it — the script now refreshes your profile every hour while your PC is on.
+`npm run mail:external-sites` sends the CSV only if it has changed since the
+last successful send. `npm run mail:send` forces a send even if the CSV has
+already been sent. Both commands do nothing if `external-sites.csv` does not
+exist yet.
 
-Useful commands:
+## Naukri profile refresh
 
-```powershell
-Get-ScheduledTask NaukriProfileRefresh            # check status
-Start-ScheduledTask NaukriProfileRefresh          # run now
-Disable-ScheduledTask NaukriProfileRefresh        # pause
-Enable-ScheduledTask NaukriProfileRefresh         # resume
-Unregister-ScheduledTask NaukriProfileRefresh     # remove
-```
+`npm run refresh` runs the profile refresh once. To register the repository's
+hourly Naukri refresh and auto-apply tasks in Windows Task Scheduler, use
+`setup-schedule.ps1`. Scheduled auto-apply runs are live, hidden, limited to
+30 applications per day, and restricted to 09:00–23:00.
 
-## Troubleshooting
-
-| Symptom | Fix |
-|---|---|
-| `Google login did not complete` in the log | Run `node naukri-profile-refresh.js login` and approve the 2-step verification prompt once manually. |
-| `save did not stick` in the log | Naukri changed its headline editor — open an issue. |
-| Any other error | Check `naukri-refresh-error-*.png` screenshots in the repo folder — they show exactly what the browser saw when it failed. |
-| Want to start fresh | Delete the `.naukri-chrome-profile/` folder and run the `login` step again. |
-
-## Files
+## Logs and generated files
 
 | File | Purpose |
 |---|---|
-| `naukri-profile-refresh.js` | The refresh script |
-| `config.js` | Loads `.env` (no dependencies) |
-| `.env.example` | Template — copy to `.env` and fill in |
-| `naukri-refresh.log` | Run history (git-ignored) |
-| `.naukri-chrome-profile/` | Saved Chrome session (git-ignored) |
+| `applications.csv` | Live Indeed and Naukri applications |
+| `external-sites.csv` | Captured company-site job links emailed by Gmail |
+| `naukri-refresh.log` | Naukri profile-refresh history |
+| `apply-state-naukri.json` / `apply-state-indeed.json` | Daily application counts |
+| `.naukri-chrome-profile/` / `.indeed-chrome-profile/` | Saved platform sessions |
+| `.gmail-chrome-profile/` | Saved Gmail session |
+
+Generated files, browser profiles, credentials, and personal documents are
+git-ignored.
 
 ## Disclaimer
 
-Automating your own profile may be against Naukri's Terms of Service. It only
-edits your own headline at a slow, human-like rate, but use at your own risk.
-
----
-
-# Part 2 — Auto-apply (Wellfound / Indeed / Naukri)
-
-Automatically applies to matching jobs on [Wellfound](https://wellfound.com) (ex-AngelList Talent).
-A Playwright runner opens Chrome with your saved Wellfound session, injects the apply
-script into the `/jobs` feed, and the script:
-
-- scrolls the infinite feed and picks jobs whose **title matches your keywords** (and skips a blocklist),
-- opens each job's "Apply to *Company*" panel,
-- fills the **cover letter** (personalized per company/role from your `.env` data),
-- answers extra questions from a built-in Q&A bank (optionally falls back to **Gemini** for unknown questions),
-- handles location prompts ("I can relocate to…"), dropdowns, radios and checkboxes,
-- submits, logs every application to `applications.csv`, and respects a **50/day cap**.
-
-It starts in **DRY RUN** mode by default — it fills everything but never presses Send —
-so you can watch it work before going live.
-
-### Naukri and Indeed limits and external URLs
-
-Naukri and Indeed runs are each capped at 30 applications per command and 30 per day.
-The Naukri and Indeed shortcuts are live. Company-site Apply links are opened to
-capture the destination in `external-sites.csv` but the external form is not submitted.
-That CSV contains site, title, source job link, and company Apply URL only—no
-date/time or failure-status columns. After either run, the report is emailed to the
-configured `EXTERNAL_SITES_EMAIL` automatically. Delivery opens visible Chrome with a
-persistent Gmail profile; sign in manually in that window if prompted.
-To send the current CSV manually from the project folder, run `npm run mail:send`.
-This command sends even when the CSV was sent before; `npm run mail:external-sites`
-continues to skip an unchanged CSV.
-
-Naukri searches Full Stack Developer jobs in Your City and does not change the site's
-sorting or add URL filters. It screens each opened job, skipping listings posted
-21+ days ago or requiring more than 2 years of experience, then continues through
-the results pages. Listings without readable age or experience details are not
-rejected solely for missing data. In-platform applications are capped at 30 per
-command and per day; company-site listings are recorded but not submitted.
-
-Indeed searches Software Engineer jobs in Your City without extra URL or sorting
-filters. It skips listings posted 14+ days ago or requiring more than 2 years of
-experience, applies to eligible unvisited results, and advances through result
-pages. Listings without readable age or experience details are not rejected solely
-for missing data. It clicks Indeed Apply when available; otherwise it opens a
-company-site Apply link to capture its URL, or records the job URL in
-`external-sites.csv` when no Apply control is available. Company-site forms are
-not submitted. In-platform applications share the 30-per-command and 30-per-day
-caps.
-
-## Requirements
-
-- Windows 10/11 (Task Scheduler used for automatic daily runs — manual runs work anywhere Node does)
-- [Node.js](https://nodejs.org/) 18+
-- Google Chrome
-- A Wellfound account with your profile + resume completed
-
-## Setup
-
-**1. Clone and install:**
-
-```powershell
-git clone https://github.com/repository-owner/wellfound_autoApply.git
-cd wellfound_autoApply
-npm install
-```
-
-**2. Create your `.env`:**
-
-```powershell
-copy .env.example .env
-```
-
-Open `.env` and fill in your details — name, contact, skills, highlights, salary
-expectations, links, etc. Every application answer and cover letter is built from
-these values; **nothing personal is hard-coded in the scripts**. `.env` is
-git-ignored, so your data never gets pushed.
-
-Optional: set `GEMINI_KEY` to a free Google Gemini API key — any application
-question the built-in answer bank can't match gets answered by Gemini using your CV.
-
-**3. Log in to Wellfound (one time, visible browser):**
-
-```powershell
-node auto-apply-runner.js wellfound login
-```
-
-A Chrome window opens — log in to wellfound.com, then close the window.
-The session is saved to `.wellfound-chrome-profile/` and reused by every later run.
-
-**4. Dry run (watch it, nothing is submitted):**
-
-```powershell
-node auto-apply-runner.js wellfound
-```
-
-Chrome opens on the jobs feed, and you'll see forms being filled. The log
-(`auto-apply-wellfound.log`) shows lines like:
-
-```
-✍ cover letter filled
-🔍 DRY_RUN — would click: Apply
-==> 1/50 this run (1/50 today)
-```
-
-**5. Go live:**
-
-```powershell
-node auto-apply-runner.js wellfound --live
-```
-
-Same flow, but Send is actually clicked. Each application is appended to
-`applications.csv` (Date, Site, Role, Company, Salary, Skills, Job Link, JD) and
-counted in `apply-state-wellfound.json` toward the daily cap.
-
-## Customizing which jobs it applies to
-
-Edit the `CONFIG` block at the top of `wellfound-auto-apply.js`:
-
-| Setting | What it does |
-|---|---|
-| `TITLE_KEYWORDS` | Apply only when the job title contains one of these (case-insensitive) |
-| `TITLE_BLOCKLIST` | Skip when the title contains any of these (senior, manager, .net, …) |
-| `MAX_APPLICATIONS` | Per-run cap (the runner overrides it with the daily cap remaining) |
-| `MIN_DELAY_MS` / `MAX_DELAY_MS` | Wait between applications (default 60–150 s — human pace; going faster trips Wellfound's bot-check) |
-
-**Locations:** the script applies to whatever your Wellfound search filters show on
-`wellfound.com/jobs` — set your filters (remote / worldwide / a city) once in the
-browser and it follows them. Jobs in other locations are still handled: when
-Wellfound asks, it picks "I can relocate to…" and selects the job's offered location.
-Jobs the company has location-blocked are detected and skipped. Jobs posted more than
-14 days ago are skipped.
-
-## Run it automatically every day (Task Scheduler)
-
-```powershell
-$repo = "C:\path\to\wellfound_autoApply"
-$action  = New-ScheduledTaskAction -Execute "node.exe" -Argument "`"$repo\auto-apply-runner.js`" wellfound --live" -WorkingDirectory $repo
-$trigger = New-ScheduledTaskTrigger -Daily -At 12:30
-Register-ScheduledTask -TaskName "WellfoundAutoApply" -Action $action -Trigger $trigger -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
-```
-
-Useful commands:
-
-```powershell
-Start-ScheduledTask WellfoundAutoApply       # run now
-Disable-ScheduledTask WellfoundAutoApply     # pause
-Enable-ScheduledTask WellfoundAutoApply      # resume
-Unregister-ScheduledTask WellfoundAutoApply  # remove
-```
-
-## Troubleshooting
-
-| Symptom | Fix |
-|---|---|
-| `0 job cards found` on every page | Wellfound is showing a DataDome "Verification Required" captcha. Run `node auto-apply-runner.js wellfound login`, solve the slider once manually, close the window, re-run. |
-| Session logged out | Delete `.wellfound-chrome-profile/` and repeat the `login` step. |
-| `no apply modal found — skipping` | That job opened as a full page instead of the apply panel — it's skipped safely and not counted. |
-| `no Send button found` on many jobs in a row | Usually the bot-check again (see first row). Keep delays at 60 s+. |
-| Want today's counter reset | Delete `apply-state-wellfound.json`. |
-
-## Files
-
-| File | Purpose |
-|---|---|
-| `auto-apply-runner.js` | Playwright wrapper: opens Chrome, injects the site script, logs to CSV, enforces the daily cap |
-| `wellfound-auto-apply.js` | The Wellfound apply logic (also pasteable directly into the DevTools console) |
-| `config.js` | Tiny no-dependency `.env` loader |
-| `.env.example` | Template — copy to `.env` and fill in |
-| `applications.csv` | Every submitted application (git-ignored) |
-| `apply-state-wellfound.json` | Today's application count for the 50/day cap (git-ignored) |
-| `auto-apply-wellfound.log` | Run history (git-ignored) |
-| `.wellfound-chrome-profile/` | Saved Chrome session (git-ignored) |
-
-## Disclaimer
-
-Auto-applying may violate Wellfound's Terms of Service and can get an
-account rate-limited or banned. The delays are deliberately human-like and everything
-runs on your own machine with your own account — use at your own risk, and review
-the dry run before going live.
+Automating job applications may violate platform terms of service or result in
+account restrictions. Review dry runs and use these tools at your own risk.

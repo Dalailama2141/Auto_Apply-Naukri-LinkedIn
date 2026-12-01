@@ -8,12 +8,10 @@
     "login": "node naukri-profile-refresh.js login",
     "login:naukri": "node naukri-profile-refresh.js login",
     "login:indeed": "node auto-apply-runner.js indeed login",
-    "login:wellfound": "node auto-apply-runner.js wellfound login",
     "naukri": "node auto-apply-runner.js naukri --show --live",
     "naukri:dry": "node auto-apply-runner.js naukri --show",
     "indeed": "node auto-apply-runner.js indeed --show --live",
     "indeed:dry": "node auto-apply-runner.js indeed --show",
-    "wellfound": "node auto-apply-runner.js wellfound --show",
     "mail:external-sites": "node send-external-sites.js",
     "mail:send": "node send-external-sites.js --force"
   },
