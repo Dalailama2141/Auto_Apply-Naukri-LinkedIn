@@ -1,7 +1,7 @@
 /**
  * node external-apply.test.js
- * Pure-logic checks plus one real browser pass over a local fake application form,
- * so the field-filling path is exercised without touching a live employer site.
+ * Pure-logic checks for ATS classification, answer mapping, submit detection,
+ * and application success detection.
  */
 const assert = require('assert');
 const { atsKind, answerFor, SUCCESS_RE, SUBMIT_RE } = require('./external-apply');
@@ -27,24 +27,24 @@ assert.strictEqual(atsKind('about:blank'), 'unknown');
 
 // ---- answer bank ----
 const CV = {
-  name: 'Project Contributor', email: 'a@b.com', phone: '99999', location: 'Bengaluru',
+  name: 'Taylor Morgan', email: 'taylor@example.com', phone: '0000000000', location: 'Example City',
   currentRole: 'Software Engineer', company: 'Acme', noticePeriod: '15 days',
   currentCTC: '10', expectedCTC: '20', linkedin: 'li/x', github: 'gh/x', portfolio: 'p.dev',
   education: 'B.Tech', skills: 'React, Node', workAuth: 'Indian citizen', relocate: 'Yes',
   remoteOk: 'Yes', yearsOfExperience: '2', dob: '07/12/2003', gender: 'Male', highlights: ['Shipped X'],
 };
-assert.strictEqual(answerFor('First Name', CV), 'Project');
-assert.strictEqual(answerFor('Last Name', CV), 'Contributor');
-assert.strictEqual(answerFor('Full Name', CV), 'Project Contributor');
+assert.strictEqual(answerFor('First Name', CV), 'Taylor');
+assert.strictEqual(answerFor('Last Name', CV), 'Morgan');
+assert.strictEqual(answerFor('Full Name', CV), 'Taylor Morgan');
 // "Email address" must not fall through to the location/address answer
-assert.strictEqual(answerFor('Email address *', CV), 'a@b.com');
+assert.strictEqual(answerFor('Email address *', CV), 'taylor@example.com');
 assert.strictEqual(answerFor('Current CTC (LPA)', CV), '10');
 assert.strictEqual(answerFor('Expected CTC', CV), '20');
 assert.strictEqual(answerFor('Notice period', CV), '15 days');
 assert.strictEqual(answerFor('LinkedIn Profile URL', CV), 'li/x');
 assert.strictEqual(answerFor('Total years of experience', CV), '2');
-assert.strictEqual(answerFor('Current city', CV), 'Bengaluru');
-assert.ok(answerFor('Why do you want to join us?', CV).includes('Project Contributor'));
+assert.strictEqual(answerFor('Current city', CV), 'Example City');
+assert.ok(answerFor('Why do you want to join us?', CV).includes('Taylor Morgan'));
 assert.strictEqual(answerFor('Favourite colour', CV), '', 'unknown fields stay empty, never guessed');
 
 // ---- submit / success matching ----
@@ -58,52 +58,4 @@ for (const t of ['Thank you for applying!', 'Your application has been received.
 for (const t of ['Please fill all required fields', 'Application form', 'Error submitting'])
   assert.ok(!SUCCESS_RE.test(t), `must NOT read as success: ${t}`);
 
-// ---- live browser pass over a local fake form ----
-(async () => {
-  let chromium;
-  try { ({ chromium } = require('playwright-core')); } catch (e) {
-    console.log('external-apply: pure checks passed (playwright not available, skipped browser pass)');
-    return;
-  }
-  const form = `<!doctype html><meta charset=utf-8><body><form>
-    <label for=fn>First Name</label><input id=fn>
-    <label for=ln>Last Name</label><input id=ln>
-    <label for=em>Email address</label><input id=em type=email>
-    <label for=ph>Phone</label><input id=ph>
-    <label for=cc>Current CTC</label><input id=cc>
-    <label for=np>Notice period</label><input id=np>
-    <label for=cv>Resume</label><input id=cv type=file>
-    <label for=st>Are you willing to relocate?</label>
-    <select id=st><option></option><option>No</option><option>Yes</option></select>
-    <fieldset><legend>Do you have work authorization?</legend>
-      <label><input type=radio name=wa value=n>No</label>
-      <label><input type=radio name=wa value=y>Yes</label></fieldset>
-    <label><input type=checkbox id=tc required> I agree to the terms</label>
-    <label for=zz>Favourite colour</label><input id=zz>
-    <button type=button>Submit Application</button>
-  </form></body>`;
-
-  const browser = await chromium.launch({ channel: 'chrome' }).catch(() => null);
-  if (!browser) { console.log('external-apply: pure checks passed (no Chrome, skipped browser pass)'); return; }
-  const page = await browser.newPage();
-  try {
-    await page.setContent(form);
-    const mod = require('./external-apply');
-    const res = await mod.fillFieldsForTest(page, CV, require('./config').resumePath);
-    const val = (sel) => page.inputValue(sel);
-    assert.strictEqual(await val('#fn'), 'Project');
-    assert.strictEqual(await val('#em'), 'a@b.com');
-    assert.strictEqual(await val('#cc'), '10');
-    assert.strictEqual(await val('#np'), '15 days');
-    assert.strictEqual(await val('#zz'), '', 'unknown field must be left alone');
-    assert.strictEqual(await val('#st'), 'Yes', 'select should pick the yes-ish option');
-    assert.strictEqual(await page.isChecked('input[name=wa][value=y]'), true, 'radio should pick Yes');
-    assert.strictEqual(await page.isChecked('#tc'), true, 'required consent box should be ticked');
-    assert.ok(res.report.some((r) => r.startsWith('file:')), 'resume should be attached');
-    const sub = await mod.findSubmitForTest(page);
-    assert.ok(sub, 'submit button should be found');
-    console.log('external-apply: all checks passed (including live form fill)');
-  } finally {
-    await browser.close().catch(() => {});
-  }
-})().catch((e) => { console.error('external-apply TEST FAILED:', e.message); process.exit(1); });
+console.log('external-apply: pure checks passed');

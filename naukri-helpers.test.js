@@ -33,19 +33,12 @@ assert.ok(!/titleOk|TITLE_KEYWORDS|TITLE_BLOCKLIST/.test(src), 'Naukri results m
 assert.ok(!/ensureRecommendedSort|Sort by|findVisibleText/.test(src), 'Naukri script must not change result sorting');
 
 const runnerSrc = fs.readFileSync(require('path').join(__dirname, 'auto-apply-runner.js'), 'utf8');
-const searchesMatch = /naukri:\s*\{[\s\S]*?searches:\s*(\[[\s\S]*?\n\s*\]),\s*\n\s*loginUrl/.exec(runnerSrc);
-assert.ok(searchesMatch, 'Naukri role searches must be configured');
-const searches = JSON.parse(searchesMatch[1].replace(/'/g, '"').replace(/,\s*\]$/, ']'));
-assert.deepStrictEqual(searches, [
-  'https://www.naukri.com/full-stack-developer-jobs-in-your-city',
-], 'search only Full Stack Developer jobs in Your City with no additional URL filters');
-
-const indeedSearchesMatch = /indeed:\s*\{[\s\S]*?searches:\s*(\[[\s\S]*?\n\s*\]),\s*\n\s*loginUrl/.exec(runnerSrc);
-assert.ok(indeedSearchesMatch, 'Indeed search must be configured');
-const indeedSearches = JSON.parse(indeedSearchesMatch[1].replace(/'/g, '"').replace(/,\s*\]$/, ']'));
-assert.deepStrictEqual(indeedSearches, [
-  'https://in.indeed.com/jobs?q=software+engineer&l=Your City%2C+Maharashtra',
-], 'search only Software Engineer jobs in Your City without extra URL filters');
+assert.ok(runnerSrc.includes("const searchLocation = jobSearchLocation.trim() || 'India';"),
+  'job searches must use the configured location');
+assert.ok(runnerSrc.includes('`https://www.naukri.com/full-stack-developer-jobs-in-${naukriLocationSlug}`'),
+  'Naukri search URL must be built from the configured location');
+assert.ok(runnerSrc.includes('`https://in.indeed.com/jobs?q=software+engineer&l=${encodeURIComponent(searchLocation)}`'),
+  'Indeed search URL must use the configured location');
 
 const indeedSrc = fs.readFileSync(require('path').join(__dirname, 'indeed-auto-apply.js'), 'utf8');
 assert.ok(!/titleOk|TITLE_KEYWORDS|TITLE_BLOCKLIST/.test(indeedSrc), 'Indeed results must not have extra title filters');

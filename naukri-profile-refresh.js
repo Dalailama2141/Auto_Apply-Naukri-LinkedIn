@@ -214,8 +214,8 @@ if (!fs.existsSync(RESUME_PATH)) {
         timeout: 60000,
       });
       const after = await pageText();
-      // Match the full filename, not the stem: "Project Contributor" alone also matches the
-      // OLD "Project Contributor Resume-1.pdf", so a failed upload would verify clean.
+      // Match the full filename, not just the stem, so an older similarly named
+      // resume cannot make a failed upload look successful.
       // Naukri may append "-1" before the extension on re-upload, so allow that.
       const base = path.basename(RESUME_PATH);
       const stem = path.basename(RESUME_PATH, path.extname(RESUME_PATH));

@@ -13,7 +13,7 @@
  */
 const path = require('path');
 const fs = require('fs');
-const { CV, geminiKey, resumePath: RESUME_PATH } = require('./config'); // personal data from .env
+const { CV, geminiKey, resumePath: RESUME_PATH, jobSearchLocation } = require('./config');
 const { minimizeBrowserWindows, hideBrowserWindows, SHOW_FLAG } = require('./window-utils');
 const { captureExternalUrl } = require('./external-apply'); // capture external URLs, then continue with Easy Apply
 const { sendExternalSites } = require('./send-external-sites');
@@ -47,13 +47,20 @@ const ACTIVE_UNTIL = 23; // 23:00 (exclusive)
 const HIDE_WINDOW = process.argv.includes('--hide');
 const MINIMIZE_ONLY = process.argv.includes('--minimize');
 const SHOW_WINDOW = process.argv.includes('--show') || LOGIN_MODE || (!SCHEDULED && !HIDE_WINDOW && !MINIMIZE_ONLY);
+const searchLocation = jobSearchLocation.trim() || 'India';
+const naukriLocationSlug = searchLocation
+  .split(',')[0]
+  .trim()
+  .toLowerCase()
+  .replace(/[^a-z0-9]+/g, '-')
+  .replace(/^-|-$/g, '') || 'india';
 
 const SITES = {
   indeed: {
     script: 'indeed-auto-apply.js',
     profile: '.indeed-chrome-profile',
     searches: [
-      'https://in.indeed.com/jobs?q=software+engineer&l=Your City%2C+Maharashtra',
+      `https://in.indeed.com/jobs?q=software+engineer&l=${encodeURIComponent(searchLocation)}`,
     ],
     loginUrl: 'https://in.indeed.com/account/login',
     injectOn: (url) => /indeed\./.test(url),
@@ -70,7 +77,7 @@ const SITES = {
     // Login button again after the one-time login has already been completed.
     profile: '.naukri-chrome-profile',
     searches: [
-      'https://www.naukri.com/full-stack-developer-jobs-in-your-city',
+      `https://www.naukri.com/full-stack-developer-jobs-in-${naukriLocationSlug}`,
     ],
     loginUrl: 'https://www.naukri.com/nlogin/login',
     // inject only on search pages (…-jobs…), never into the job popup the script drives itself

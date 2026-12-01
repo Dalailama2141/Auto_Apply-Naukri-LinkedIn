@@ -3,7 +3,7 @@
  * =================================
  * HOW TO USE:
  * 1. Log in to indeed.com and open a job search, e.g.
- *    https://in.indeed.com/jobs?q=full+stack+developer&l=Your City%2C+Maharashtra
+ *    https://in.indeed.com/jobs?q=software+engineer&l=Your+City%2C+Your+State
  *    (the script processes results without additional title filters; external-site
  *    applications are captured and skipped).
  * 2. Open DevTools console (F12 → Console), paste this WHOLE file, press Enter.

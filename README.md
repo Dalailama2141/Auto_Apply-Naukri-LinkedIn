@@ -19,7 +19,7 @@ Run these from the project folder:
 | Preview Indeed applications | `npm run indeed:dry` |
 | Send changed external-jobs CSV with Gmail | `npm run mail:external-sites` |
 | Force-send the CSV with Gmail | `npm run mail:send` |
-| Check configuration and browser sessions | `node check-setup.js` |
+| Check configuration and Naukri session | `node check-setup.js` |
 | Check configuration without opening browsers | `node check-setup.js --quick` |
 
 The `naukri` and `indeed` commands are **live**. The `:dry` commands fill the
@@ -33,16 +33,19 @@ Requirements: Windows 10/11, Node.js 18+, Google Chrome, and accounts on the
 platforms you plan to use.
 
 ```powershell
-git clone https://github.com/repository-owner/naukri_update.git
-cd naukri_update
+$repoUrl = "https://github.com/<owner>/<repository>.git"
+$repoFolder = "job-search-automation"
+git clone $repoUrl $repoFolder
+Set-Location $repoFolder
 npm install
 copy .env.example .env
 ```
 
-Edit `.env` and set your identity/profile details, `GOOGLE_EMAIL`,
-`NAUKRI_PROFILE_URL`, `RESUME_FILE`, and `EXTERNAL_SITES_EMAIL`. The `.env` file
-is git-ignored; do not share it. The optional `GEMINI_KEY` is used for unmatched
-application questions.
+Edit `.env` and replace every example value with your own details. Set
+`GOOGLE_EMAIL`, `JOB_SEARCH_LOCATION`, `LOCATION`, `NAUKRI_PROFILE_URL`,
+`RESUME_FILE`, and `EXTERNAL_SITES_EMAIL`. The `.env` file is git-ignored; do
+not share it. The optional `GEMINI_KEY` is used for unmatched application
+questions.
 
 ### Sign in
 
@@ -67,7 +70,7 @@ Use `node naukri-profile-refresh.js --force-cv` to force a resume upload.
 
 ## Job application behavior
 
-Both platforms search jobs in Your City and automatically save successful live
+Both platforms use `JOB_SEARCH_LOCATION` from `.env` and save successful live
 applications to `applications.csv`.
 
 - **Naukri** searches Full Stack Developer roles. It skips jobs posted 21 or

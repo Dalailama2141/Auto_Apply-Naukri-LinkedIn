@@ -20,7 +20,6 @@
     "playwright",
     "automation"
   ],
-  "author": "Project Contributors",
   "license": "ISC",
   "description": "Keeps your Naukri profile recently-updated by toggling the resume headline on a schedule",
   "dependencies": {

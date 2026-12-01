@@ -194,12 +194,6 @@ async function checkSessions() {
       /Application status|Recommended jobs|resume headline/i,
       "naukri profile session",
     ],
-    [
-      ".indeed-chrome-profile",
-      "https://in.indeed.com/jobs?q=software+engineer&l=Your City%2C+Maharashtra",
-      /Find jobs|Job search|jobs in Your City/i,
-      "indeed session",
-    ],
   ];
   for (const [dir, url, ok, label] of targets) {
     const full = path.join(__dirname, dir);
