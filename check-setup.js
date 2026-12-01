@@ -64,9 +64,9 @@ function checkConfig() {
     ? pass("resume file", path.basename(resumePath))
     : fail("resume file", "missing: " + resumePath);
 
-  CREDS.email && CREDS.password
-    ? pass("google credentials", CREDS.email)
-    : fail("google credentials", "GOOGLE_EMAIL / GOOGLE_PASSWORD not set");
+  CREDS.email
+    ? pass("google account", CREDS.email)
+    : fail("google account", "GOOGLE_EMAIL not set");
 
   return CV;
 }
@@ -231,12 +231,6 @@ async function checkSessions() {
       "https://www.naukri.com/mnjuser/profile",
       /Application status|Recommended jobs|resume headline/i,
       "naukri profile session",
-    ],
-    [
-      ".naukri-apply-profile",
-      "https://www.naukri.com/mnjuser/profile",
-      /Application status|Recommended jobs|resume headline/i,
-      "naukri apply session",
     ],
     [
       ".wellfound-chrome-profile",

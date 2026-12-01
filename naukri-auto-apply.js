@@ -3,18 +3,20 @@
  * =================================
  * HOW TO USE:
  * 1. Log in to naukri.com and open a job search, e.g.
- *    https://www.naukri.com/full-stack-developer-jobs?experience=1
- *    (any search works — the script filters titles itself).
- * 2. ALLOW POPUPS for naukri.com (the script opens each job in a popup window
+ *    https://www.naukri.com/full-stack-developer-jobs-in-your-city
+ *    (the script processes jobs shown by the search without additional title filters).
+ * 2. ALLOW POPUPS for naukri.com (the script opens each job in a temporary popup
  *    it controls — same origin, so one paste drives many applications).
  *    Chrome: click the blocked-popup icon in the address bar → Always allow.
  * 3. Open DevTools console (F12 → Console), paste this WHOLE file, press Enter.
- *    Keep BOTH the search tab and the popup visible; don't close the popup.
- * 4. It starts in DRY_RUN mode: it opens each matching job and finds the Apply
- *    button but does NOT click it. Watch a couple, then set DRY_RUN = false
- *    and re-paste to apply for real.
+ *    Keep the search tab open; the temporary popup closes after each job.
+ * 4. The browser runner applies to results when started with --live. Use the
+ *    runner's dry-run mode to inspect jobs without submitting.
  *
  * WHAT IT DOES PER JOB:
+ * - Opens and applies to unvisited results without changing search sorting.
+ * - Skips jobs posted 21+ days ago or requiring more than 2 years' experience.
+ * - Processes up to 30 successful applications per role search.
  * - Skips "Apply on company site" (external) and already-applied jobs.
  * - Clicks Apply (one-click — Naukri sends your profile + resume).
  * - If Naukri's chatbot questionnaire pops up, answers each question from the
@@ -22,9 +24,9 @@
  *   text questions: typed answer). Unmatched questions optionally go to Gemini.
  *
  * NOTES:
- * - When the current results page is exhausted it clicks Next — that reloads
- *   the page and KILLS the script; PASTE AGAIN there. Progress is kept in
- *   localStorage so it continues where it left off.
+ * - When the current results page is exhausted it advances to the next numbered
+ *   page (or Next); progress is kept in localStorage across page reloads. If you
+ *   run this directly from DevTools, paste it again after the page reloads.
  * - Naukri changes its HTML often; lookups are text-based to survive that, but
  *   if it stops finding things, update the SELECTORS section.
  * - Auto-applying may violate Naukri's ToS. Delays are human-ish. Use at your own risk.
@@ -38,7 +40,9 @@
   // ======================= CONFIG =======================
   const CONFIG = {
     DRY_RUN: true,             // true = open jobs + locate Apply but never click it. Flip to false when ready.
-    MAX_APPLICATIONS: 15,      // stop after this many applications this run (tracked across pastes)
+    MAX_APPLICATIONS: 30,      // stop after this many applications this run (tracked across pastes)
+    ROLE_MAX_APPLICATIONS: __CFG.roleMaxApplications || 30,
+    MAX_POST_AGE_DAYS: 21,
     EXTERNAL_BATCH: 4,         // queue this many "apply on company site" jobs, then yield to the runner
     // Wait between applications, randomised between min/max. Raised from 8-20s: an
     // hourly run only needs ~10 applications, so there is a whole hour to spread them
@@ -48,23 +52,6 @@
     MAX_DELAY_MS: 120000,
     geminiKey: __CFG.geminiKey || '',   // optional: Gemini API key for unmatched chatbot questions
 
-    // Job titles to apply to (case-insensitive substring match on the job title)
-    TITLE_KEYWORDS: [
-      'full stack', 'fullstack', 'full-stack', 'mern', 'backend', 'back end',
-      'frontend', 'front end', 'software engineer', 'software developer',
-      'web developer', 'ai engineer', 'ai developer', 'ai specialist',
-      'ml engineer', 'artificial intelligence', 'machine learning',
-      'generative ai', 'gen ai', 'genai', 'llm', 'agentic',
-      'react', 'node', 'javascript', 'js developer', 'js engineer',
-      'typescript', 'python', 'mobile',
-      'react native', 'sde', 'member of technical staff',
-    ],
-    // Skip jobs whose title contains any of these
-    TITLE_BLOCKLIST: [
-      'senior staff', 'principal', 'director', 'manager', 'lead', 'devops',
-      'data engineer', 'qa', 'test', 'intern', 'designer', 'sales', 'marketing',
-      '.net', 'c#', 'php', 'ruby', 'golang', 'ios', 'android native', 'flutter',
-    ],
   };
 
   // ======================= CV DATA (from .env via the runner) =======================
@@ -126,6 +113,40 @@
   };
   const log = (...a) => console.log('%c[auto-apply]', 'color:#4a90d9;font-weight:bold', ...a);
 
+  function postedAgeInDays(text) {
+    const value = String(text || '').replace(/\s+/g, ' ');
+    if (/\bposted\s+today\b/i.test(value)) return 0;
+    if (/\bposted\s+yesterday\b/i.test(value)) return 1;
+    const match = /\b(?:posted\b.{0,40}?)?(\d+)\+?\s*(hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?)\s+ago\b/i.exec(value);
+    if (!match) return null;
+    const amount = Number(match[1]);
+    const unit = match[2].toLowerCase();
+    if (/^(?:hour|hr)/.test(unit)) return 0;
+    if (/^day/.test(unit)) return amount;
+    if (/^(?:week|wk)/.test(unit)) return amount * 7;
+    if (/^(?:month|mo)/.test(unit)) return amount * 30;
+    return amount * 365;
+  }
+
+  function minimumExperienceYears(text) {
+    const value = String(text || '').replace(/[–—]/g, '-');
+    const patterns = [
+      /\b(?:minimum|min\.?|at least)(?:\s+of)?\s*(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b/i,
+      /\b(?:experience|exp)\s*(?:required|of|:)?\s*(\d+(?:\.\d+)?)\s*(?:-|to)\s*\d+(?:\.\d+)?\s*(?:years?|yrs?)\b/i,
+      /\b(\d+(?:\.\d+)?)\s*(?:-|to)\s*\d+(?:\.\d+)?\s*(?:years?|yrs?)\b(?:\s+of)?\s+(?:(?:work|professional|relevant|total)\s+)?experience\b/i,
+      /\b(\d+(?:\.\d+)?)\s*\+\s*(?:years?|yrs?)\b(?:\s+of)?\s+(?:(?:work|professional|relevant|total)\s+)?experience\b/i,
+      /\b(?:experience|exp)\s*(?:required|of|:)?\s*(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b/i,
+      /\b(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\s+(?:of\s+)?(?:(?:work|professional|relevant|total)\s+)?experience\b/i,
+      /\b(\d+(?:\.\d+)?)\s*(?:-|to)\s*\d+(?:\.\d+)?\s*(?:years?|yrs?)\b/i,
+      /\b(\d+(?:\.\d+)?)\s*\+\s*(?:years?|yrs?)\b/i,
+    ];
+    for (const pattern of patterns) {
+      const match = pattern.exec(value);
+      if (match) return Number(match[1]);
+    }
+    return null;
+  }
+
   function visible(el) {
     return el && el.offsetParent !== null && !el.disabled;
   }
@@ -133,6 +154,34 @@
   function findButtonByText(root, regex) {
     return [...root.querySelectorAll('button, a, [role="button"], [type="submit"], div[class*="btn" i]')]
       .find((b) => visible(b) && regex.test(b.textContent.trim()) && b.textContent.trim().length < 40);
+  }
+
+  async function scrollPlatformToLoadResults() {
+    const maxScroll = Math.max(
+      document.documentElement.scrollHeight,
+      document.body?.scrollHeight || 0
+    );
+    const step = Math.max(500, Math.floor(window.innerHeight * 0.75));
+
+    for (let y = 0; y <= maxScroll; y += step) {
+      window.scrollTo({ top: y, behavior: 'auto' });
+      await sleep(350);
+    }
+
+    // Scroll once more so footer/pagination controls rendered only near the end
+    // are guaranteed to become visible.
+    window.scrollTo({
+      top: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0),
+      behavior: 'auto'
+    });
+    await sleep(900);
+  }
+
+  async function findNextPageButton() {
+    await scrollPlatformToLoadResults();
+    return [...document.querySelectorAll('a, button, [role="button"]')]
+      .filter((el) => visible(el))
+      .find((el) => /^next(?:\s*[>›])?$/i.test(el.textContent.replace(/\s+/g, ' ').trim()));
   }
 
   async function waitFor(fn, timeoutMs = 10000, pollMs = 300) {
@@ -179,6 +228,7 @@
     jobCards: '.srp-jobtuple-wrapper, article.jobTuple',
     jobTitleLink: 'a.title',
     // job detail page (inside the popup)
+    jobDescription: '[class*="dang-inner-html" i], [class*="jobDescription" i], [class*="job-description" i]',
     applyButtonText: /^apply$/i,
     externalApplyText: /company site/i,
     alreadyAppliedText: /^applied/i,
@@ -206,13 +256,8 @@
   const SEEN_KEY = CONFIG.DRY_RUN ? 'seenDry' : 'seen';
   if (!Array.isArray(state[SEEN_KEY])) state[SEEN_KEY] = [];
   if (typeof state.applied !== 'number') state.applied = 0;
+  let roleApplied = Number(__CFG.roleApplied) || 0;
   const saveState = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
-
-  const titleOk = (t) => {
-    const lower = t.toLowerCase();
-    return CONFIG.TITLE_KEYWORDS.some((k) => lower.includes(k)) &&
-           !CONFIG.TITLE_BLOCKLIST.some((k) => lower.includes(k));
-  };
 
   // ======================= CHATBOT QUESTIONNAIRE (inside popup) =======================
   async function handleChatbot(doc) {
@@ -274,9 +319,35 @@
   // ======================= APPLY TO ONE JOB (in popup) =======================
   async function applyInPopup(popup, job) {
     popup.location.href = job.href;
+    const detailDoc = await waitFor(() => {
+      const doc = popup.document;
+      if (!doc || doc.readyState === 'loading' || !doc.body) return null;
+      const description = doc.querySelector(SELECTORS.jobDescription);
+      const hasDescription = description && description.textContent.trim().length > 0;
+      const hasApplyControl = findButtonByText(doc, SELECTORS.applyButtonText) ||
+        findButtonByText(doc, SELECTORS.externalApplyText) ||
+        doc.querySelector('#apply-button, button[id*="apply" i]');
+      return hasDescription || hasApplyControl ? doc : null;
+    }, 15000);
+    if (!detailDoc) { log('  ⚠ job details did not load — skipping.'); return false; }
+
+    const pageText = detailDoc.body.innerText || detailDoc.body.textContent || '';
+    const postedAge = postedAgeInDays(job.cardText) ?? postedAgeInDays(pageText);
+    if (postedAge !== null && postedAge >= CONFIG.MAX_POST_AGE_DAYS) {
+      log(`  ↩ posted ${postedAge} days ago (limit ${CONFIG.MAX_POST_AGE_DAYS}) — skipping.`);
+      return false;
+    }
+    const description = detailDoc.querySelector(SELECTORS.jobDescription);
+    const experienceText = `${job.cardText || ''}\n${description ? description.innerText : pageText}`;
+    const minimumYears = minimumExperienceYears(experienceText);
+    if (minimumYears !== null && minimumYears > 2) {
+      log(`  ↩ minimum experience ${minimumYears} years exceeds 2 — skipping.`);
+      return false;
+    }
+
     const applyBtn = await waitFor(() => {
       const doc = popup.document;
-      if (!doc || doc.readyState !== 'complete') return null;
+      if (!doc || doc.readyState === 'loading') return null;
       if (findButtonByText(doc, SELECTORS.externalApplyText)) return 'external';
       const btn = findButtonByText(doc, SELECTORS.applyButtonText) ||
                   doc.querySelector('#apply-button, button[id*="apply" i]');
@@ -296,6 +367,31 @@
     }
 
     applyBtn.click();
+
+    // Clicking Apply can redirect directly to the employer's external site before
+    // Naukri renders the "Apply on company site" control. A cross-origin URL is
+    // readable while the popup is open, so capture and stop here instead of applying.
+    const externalRedirect = await waitFor(() => {
+      try {
+        const url = new URL(popup.location.href);
+        if (!/naukri\.com$/i.test(url.hostname)) return url.href;
+      } catch (e) {}
+      const d = popup.document;
+      if (d && findButtonByText(d, SELECTORS.externalApplyText)) return 'control';
+      if (d && d.body && (
+        SELECTORS.appliedToast.test(d.body.textContent) ||
+        SELECTORS.alreadyAppliedToast.test(d.body.textContent) ||
+        visible(d.querySelector(SELECTORS.chatbot)) ||
+        (applyBtn.isConnected && SELECTORS.alreadyAppliedText.test(applyBtn.textContent.trim())) ||
+        !applyBtn.isConnected
+      )) return 'internal';
+      return null;
+    }, 10000);
+    if (externalRedirect && externalRedirect !== 'internal') {
+      const externalUrl = externalRedirect === 'control' ? job.href : externalRedirect;
+      log(`  🔗 EXTERNAL | ${job.title} | ${externalUrl}`);
+      return 'external';
+    }
 
     // popup.document MUST be re-read on every check. Clicking Apply can navigate the
     // popup, and a navigation replaces the Document object — the old code captured it
@@ -385,44 +481,42 @@
     log('No job cards rendered after 30s — search page may have changed or been blocked.');
     return;
   }
-
-  const popup = window.open('about:blank', 'naukriApplyPopup', 'width=1250,height=900');
-  if (!popup) {
-    log('🚫 POPUP BLOCKED. Allow popups for naukri.com (address-bar icon → Always allow), then paste again.');
-    return;
-  }
-
   let extQueued = 0;
-  while (state.applied < CONFIG.MAX_APPLICATIONS) {
+  let popup = null;
+  while (state.applied < CONFIG.MAX_APPLICATIONS && roleApplied < CONFIG.ROLE_MAX_APPLICATIONS) {
+    await scrollPlatformToLoadResults();
     const cards = [...document.querySelectorAll(SELECTORS.jobCards)].filter(visible);
     let job = null;
 
-    let nSeen = 0, nFiltered = 0;
+    let nSeen = 0;
     for (const card of cards) {
       const link = card.querySelector(SELECTORS.jobTitleLink);
       if (!link) continue;
       const title = link.textContent.replace(/\s+/g, ' ').trim();
       if (state[SEEN_KEY].includes(link.href)) { nSeen++; continue; }
-      if (!titleOk(title)) { nFiltered++; continue; }
-      job = { href: link.href, title, card };
+      job = { href: link.href, title, card, cardText: card.innerText || card.textContent || '' };
       break;
     }
 
     if (!job) {
       const sample = cards.slice(0, 3).map((c) =>
         `"${(c.querySelector(SELECTORS.jobTitleLink)?.textContent || '?').trim().slice(0, 40)}"`).join(', ');
-      // Split the two very different reasons for "nothing to do here": jobs already
-      // visited on an earlier run vs jobs the title filter rejected. Reporting a
-      // combined "0 match" made an exhausted page look like a broken filter.
-      log(`(this page: ${cards.length} cards — ${nSeen} already seen, ${nFiltered} filtered out; sample: ${sample})`);
-      const nextBtn = findButtonByText(document, SELECTORS.nextPageText);
+      log(`(this page: ${cards.length} cards — ${nSeen} already seen; sample: ${sample})`);
+      const nextBtn = await findNextPageButton();
       if (nextBtn) {
-        log('🌐 Next results page — the page will reload. PASTE THE SCRIPT AGAIN when it loads.');
-        popup.close();
+        log('🌐 No unvisited jobs found on this page. Clicking Next.');
+        nextBtn.scrollIntoView({ behavior: 'auto', block: 'center' });
+        await sleep(500);
         nextBtn.click();
         return;
       }
       log('No more pages. Change your search and paste again.');
+      break;
+    }
+
+    popup = window.open('about:blank', 'naukriApplyPopup', 'width=1250,height=900');
+    if (!popup) {
+      log('🚫 POPUP BLOCKED. Allow popups for naukri.com (address-bar icon → Always allow), then paste again.');
       break;
     }
 
@@ -431,30 +525,39 @@
     log(`▶ Applying: ${job.title} | ${job.href}`);
     job.card.scrollIntoView({ block: 'center' });
 
-    const ok = await applyInPopup(popup, job);
+    let ok;
+    try {
+      ok = await applyInPopup(popup, job);
+    } finally {
+      if (popup && !popup.closed) popup.close();
+      popup = null;
+    }
     // Strictly true: 'external' is truthy and must not be counted as an application.
     if (ok === true && !CONFIG.DRY_RUN) {
       state.applied++;
       saveState();
       log(`  progress: ${state.applied}/${CONFIG.MAX_APPLICATIONS}`);
     }
+    if (ok === true) {
+      roleApplied++;
+      log(`  role progress: ${roleApplied}/${CONFIG.ROLE_MAX_APPLICATIONS}`);
+    }
     if (ok === 'external') {
       extQueued++;
-      // The runner applies on the employer's own site, but it can only do that while
-      // this script is idle: its queue drains under !anyBusy, and applyExternal waits
-      // for the next context 'page' event, which would otherwise capture the job popup
-      // this script drives. Most naukri developer listings are external, so a loop that
+      // The runner captures the employer URL, but it can only do that while this
+      // script is idle. Its external queue is used only to record and skip URLs.
+      // The runner waits between them and must not capture the job popup that this
+      // script drives. Most Naukri developer listings are external, so a loop that
       // runs to MAX_APPLICATIONS keeps the script busy and the queue never drains at
       // all. Hand control back after a small batch instead.
-      if (extQueued >= CONFIG.EXTERNAL_BATCH) {
-        log(`↩ queued ${extQueued} external jobs — yielding so the runner can apply to them.`);
-        break;
-      }
     }
-    await humanDelay();
+    // Keep the deliberate human-paced gap after a real application, but don't
+    // spend up to two minutes waiting after a skipped/already-applied listing.
+    if (ok === true && !CONFIG.DRY_RUN) await humanDelay();
   }
 
-  popup.close();
+  if (popup && !popup.closed) popup.close();
+  if (roleApplied >= CONFIG.ROLE_MAX_APPLICATIONS) log('ROLE_LIMIT_REACHED');
   log(CONFIG.DRY_RUN
     ? 'DRY RUN finished — nothing was actually sent. Set CONFIG.DRY_RUN = false and re-paste to apply for real.'
     : `Finished. Applied to ${state.applied} jobs total. Clear localStorage["${STORE_KEY}"] to reset the counter.`);

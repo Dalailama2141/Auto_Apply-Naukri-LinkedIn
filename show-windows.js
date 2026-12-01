@@ -21,7 +21,7 @@ const {
 } = require("./window-utils");
 
 const PROFILES = {
-  naukri: ".naukri-apply-profile",
+  naukri: ".naukri-chrome-profile",
   wellfound: ".wellfound-chrome-profile",
   indeed: ".indeed-chrome-profile",
   refresh: ".naukri-chrome-profile", // the hourly profile-refresh browser

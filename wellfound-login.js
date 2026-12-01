@@ -14,7 +14,6 @@
  */
 const { chromium } = require("playwright-core");
 const path = require("path");
-const { CREDS } = require("./config");
 
 const PROFILE_DIR = path.join(__dirname, ".wellfound-chrome-profile");
 const CHECK_ONLY = process.argv.includes("--check");
@@ -39,8 +38,10 @@ async function isLoggedIn(page) {
   const ctx = await chromium.launchPersistentContext(PROFILE_DIR, {
     channel: "chrome",
     headless: false,
-    viewport: { width: 1280, height: 900 },
+    viewport: { width: 1440, height: 1000 },
     args: [
+      "--start-maximized",
+      "--window-size=1440,1000",
       "--disable-blink-features=AutomationControlled",
       "--window-position=0,0",
     ],
@@ -91,30 +92,7 @@ async function isLoggedIn(page) {
     if (!g) throw new Error("Google sign-in page never appeared");
     await g.waitForLoadState("domcontentloaded");
 
-    const known = g.locator(`[data-email="${CREDS.email}"]`).first();
-    if (await known.isVisible().catch(() => false)) {
-      log("Google account already known to this profile — selecting it");
-      await known.click();
-    } else {
-      log("Entering Google credentials");
-      const email = g
-        .locator(
-          'input#identifierId, input[type="email"], input[name="identifier"]',
-        )
-        .first();
-      await email.waitFor({ state: "visible", timeout: 60000 });
-      await email.fill(CREDS.email);
-      await g
-        .locator('#identifierNext, button:has-text("Next")')
-        .first()
-        .click();
-      const pass = g
-        .locator('input[type="password"], input[name="Passwd"]')
-        .first();
-      await pass.waitFor({ state: "visible", timeout: 60000 });
-      await pass.fill(CREDS.password);
-      await g.locator('#passwordNext, button:has-text("Next")').first().click();
-    }
+    log("Complete Google sign-in manually — passwords and 2-step prompts stay in your control.");
 
     // Wait for any tab to land back on wellfound, logged in.
     let ok = false;

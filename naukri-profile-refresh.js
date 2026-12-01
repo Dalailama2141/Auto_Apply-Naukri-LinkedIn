@@ -15,7 +15,7 @@
 const { chromium } = require("playwright-core");
 const path = require("path");
 const fs = require("fs");
-const { CREDS, naukriProfileUrl, resumePath } = require("./config"); // credentials + profile URL come from .env, never hard-coded
+const { naukriProfileUrl, resumePath } = require("./config"); // profile URL and resume come from .env, never hard-coded
 const { nextHeadline, uploadedToday } = require("./naukri-helpers");
 const {
   minimizeBrowserWindows,
@@ -36,8 +36,9 @@ const LOGIN_MODE = process.argv[2] === "login";
 const FORCE_CV = process.argv.includes("--force-cv");
 // Hidden by default so an hourly run never flashes a window; --minimize keeps it in
 // the taskbar, --show leaves it on screen. `node show-windows.js refresh` brings it back.
-const SHOW_WINDOW = process.argv.includes("--show");
+const HIDE_WINDOW = process.argv.includes("--hide");
 const MINIMIZE_ONLY = process.argv.includes("--minimize");
+const SHOW_WINDOW = process.argv.includes("--show") || (!HIDE_WINDOW && !MINIMIZE_ONLY) || LOGIN_MODE;
 
 const log = (msg) => {
   const line = `[${new Date().toLocaleString()}] ${msg}`;
@@ -47,105 +48,48 @@ const log = (msg) => {
 
 const onProfile = (url) => url.pathname.startsWith("/mnjuser");
 
-async function googleLogin(ctx, page) {
-  log("Session gone — signing in with Google...");
-  await page.goto(LOGIN_URL, {
-    waitUntil: "domcontentloaded",
-    timeout: 60000,
-  });
+async function manualLogin(ctx, page) {
+  log("Session expired — Google login must be completed manually.");
+  await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded", timeout: 60000 });
 
-  // Naukri's "Sign in with Google" is a plain div.socialbtn.google
   const googleBtn = page
     .locator('.socialbtn.google, [class*="socialbtn"][class*="google"]')
     .first();
-  await googleBtn.waitFor({ timeout: 20000 });
-  await googleBtn.click();
+  await googleBtn.waitFor({ timeout: 20000 }).catch(() => {});
+  if (await googleBtn.isVisible().catch(() => false)) await googleBtn.click();
 
-  // The Google sign-in may open a popup OR replace the current tab — find it either way
-  let g = null;
-  for (let i = 0; i < 30 && !g; i++) {
-    await page.waitForTimeout(1000);
-    g = ctx.pages().find((p) => /accounts\.google\./.test(p.url())) || null;
-  }
-  if (!g) throw new Error("Google sign-in page never appeared");
-  await g.waitForLoadState("domcontentloaded");
+  log("Complete Google sign-in, CAPTCHA, and any 2-step prompt in Chrome.");
+  log("After your account avatar/profile replaces the Login button, CLOSE the window once.");
+  await new Promise((resolve) => ctx.once("close", resolve));
+  log("Login window closed — persistent Naukri session saved.");
+}
 
-  // Account already known to this Chrome profile → click it, else full email+password
-  const knownAccount = g.locator(`[data-email="${CREDS.email}"]`).first();
-  if (await knownAccount.isVisible().catch(() => false)) {
-    await knownAccount.click();
-  } else {
-    const emailBox = g
-      .locator(
-        'input#identifierId, input[type="email"], input[name="identifier"]',
-      )
-      .first();
-    await emailBox.waitFor({ state: "visible", timeout: 60000 });
-    await emailBox.fill(CREDS.email);
-    await g.locator('#identifierNext, button:has-text("Next")').first().click();
-    const passBox = g
-      .locator('input[type="password"], input[name="Passwd"]')
-      .first();
-    await passBox.waitFor({ state: "visible", timeout: 60000 });
-    await passBox.fill(CREDS.password);
-    await g.locator('#passwordNext, button:has-text("Next")').first().click();
-  }
-
-  // Wait until any tab lands back on the logged-in naukri profile
-  const deadline = Date.now() + 120000;
-  while (Date.now() < deadline) {
-    // consent screen ("Continue") sometimes follows the password step
-    if (!g.isClosed()) {
-      await g
-        .locator('button:has-text("Continue")')
-        .first()
-        .click({ timeout: 500 })
-        .catch(() => {});
-    }
-    const done = ctx.pages().find((p) => {
-      try {
-        return onProfile(new URL(p.url()));
-      } catch {
-        return false;
-      }
-    });
-    if (done) {
-      log("Google login OK, session saved.");
-      return done;
-    }
-    if (g.isClosed() || /naukri\.com/.test(g.url())) {
-      // auth finished but landed elsewhere — go to the profile directly
-      await page
-        .goto(PROFILE_URL, { waitUntil: "domcontentloaded", timeout: 60000 })
-        .catch(() => {});
-      if (onProfile(new URL(page.url()))) {
-        log("Google login OK, session saved.");
-        return page;
-      }
-    }
-    await page.waitForTimeout(2000);
-  }
-  throw new Error(
-    "Google login did not complete — likely a 2-step verification prompt. " +
-      'Run "node naukri-profile-refresh.js login" and approve it once manually.',
-  );
+if (!fs.existsSync(path.join(__dirname, ".env"))) {
+  console.error("[config] .env missing — copy .env.example to .env and fill it in.");
+  process.exit(1);
+}
+if (!fs.existsSync(RESUME_PATH)) {
+  console.error(`[config] resume file missing: ${RESUME_PATH}`);
+  process.exit(1);
 }
 
 (async () => {
   const ctx = await chromium.launchPersistentContext(PROFILE_DIR, {
     channel: "chrome",
     headless: false, // naukri's Akamai bot-check blocks headless; minimised headed instead
-    viewport: { width: 1280, height: 850 },
+    viewport: { width: 1440, height: 1000 },
     // --window-position pins an on-screen origin; the profile still carries the old
     // -32000 bounds, which would otherwise make a restored window invisible.
     args: [
+      "--start-maximized",
+      "--window-size=1440,1000",
       "--disable-blink-features=AutomationControlled",
       // Hidden runs launch off-screen so the window never appears at all: hiding can
       // only happen after the window exists, which showed up as a 1-3s flash of
       // "about:blank - Google Chrome" on every hourly run. --show/--minimize/login
       // need a real on-screen origin instead, and show-windows.js moves a hidden
       // window back into view before showing it.
-      SHOW_WINDOW || MINIMIZE_ONLY || LOGIN_MODE
+      !HIDE_WINDOW && (SHOW_WINDOW || MINIMIZE_ONLY || LOGIN_MODE)
         ? "--window-position=0,0"
         : "--window-position=-32000,-32000",
     ],
@@ -160,7 +104,7 @@ async function googleLogin(ctx, page) {
   // Paused while show-windows.js has set its flag, so it never fights a window you
   // deliberately brought up.
   let hideTimer = null;
-  if (!LOGIN_MODE && !SHOW_WINDOW) {
+  if (!LOGIN_MODE && (HIDE_WINDOW || MINIMIZE_ONLY)) {
     const stow = MINIMIZE_ONLY ? minimizeBrowserWindows : hideBrowserWindows;
     const sweep = () => {
       if (fs.existsSync(SHOW_FLAG)) return;
@@ -174,13 +118,20 @@ async function googleLogin(ctx, page) {
   let page = ctx.pages()[0] || (await ctx.newPage());
 
   try {
-    await page.goto(PROFILE_URL, {
+    await page.goto(LOGIN_MODE ? LOGIN_URL : PROFILE_URL, {
       waitUntil: "domcontentloaded",
       timeout: 60000,
     });
 
+    if (LOGIN_MODE) {
+      await manualLogin(ctx, page);
+      return;
+    }
+
     if (!onProfile(new URL(page.url()))) {
-      page = await googleLogin(ctx, page);
+      throw new Error(
+        'Naukri session expired. Run "node naukri-profile-refresh.js login" and complete Google sign-in manually.',
+      );
     }
     // login may land on /mnjuser/homepage — make sure we're on the profile itself
     if (!/\/mnjuser\/profile/.test(page.url())) {

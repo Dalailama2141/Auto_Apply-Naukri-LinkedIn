@@ -8,12 +8,13 @@ detail lives in `.env` — nothing is hard-coded in the scripts.
 | What | Entry point |
 |---|---|
 | Keep the Naukri profile "recently updated" (hourly) | `node naukri-profile-refresh.js` |
-| Auto-apply on Naukri | `node auto-apply-runner.js naukri` |
+| Auto-apply on Naukri | `npm run naukri` |
 | Auto-apply on Wellfound | `node auto-apply-runner.js wellfound` |
-| Auto-apply on Indeed | `node auto-apply-runner.js indeed` |
+| Auto-apply on Indeed | `npm run indeed` |
 
-The apply runners start in **DRY RUN** mode — they fill everything but never press
-Send — so you can watch them work before adding `--live`.
+Wellfound starts in **DRY RUN** mode. The `npm run naukri` and `npm run indeed`
+shortcuts apply to jobs; use `npm run naukri:dry` or `npm run indeed:dry` to inspect
+results without submitting.
 
 ---
 
@@ -150,6 +151,36 @@ script into the `/jobs` feed, and the script:
 
 It starts in **DRY RUN** mode by default — it fills everything but never presses Send —
 so you can watch it work before going live.
+
+### Naukri and Indeed limits and external URLs
+
+Naukri and Indeed runs are each capped at 30 applications per command and 30 per day.
+The Naukri and Indeed shortcuts are live. Company-site Apply links are opened to
+capture the destination in `external-sites.csv` but the external form is not submitted.
+That CSV contains site, title, source job link, and company Apply URL only—no
+date/time or failure-status columns. After either run, the report is emailed to the
+configured `EXTERNAL_SITES_EMAIL` automatically. Delivery opens visible Chrome with a
+persistent Gmail profile; sign in manually in that window if prompted.
+To send the current CSV manually from the project folder, run `npm run mail:send`.
+This command sends even when the CSV was sent before; `npm run mail:external-sites`
+continues to skip an unchanged CSV.
+
+Naukri searches Full Stack Developer jobs in Your City and does not change the site's
+sorting or add URL filters. It screens each opened job, skipping listings posted
+21+ days ago or requiring more than 2 years of experience, then continues through
+the results pages. Listings without readable age or experience details are not
+rejected solely for missing data. In-platform applications are capped at 30 per
+command and per day; company-site listings are recorded but not submitted.
+
+Indeed searches Software Engineer jobs in Your City without extra URL or sorting
+filters. It skips listings posted 14+ days ago or requiring more than 2 years of
+experience, applies to eligible unvisited results, and advances through result
+pages. Listings without readable age or experience details are not rejected solely
+for missing data. It clicks Indeed Apply when available; otherwise it opens a
+company-site Apply link to capture its URL, or records the job URL in
+`external-sites.csv` when no Apply control is available. Company-site forms are
+not submitted. In-platform applications share the 30-per-command and 30-per-day
+caps.
 
 ## Requirements
 

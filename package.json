@@ -4,9 +4,24 @@
   "main": "naukri-profile-refresh.js",
   "scripts": {
     "refresh": "node naukri-profile-refresh.js",
-    "login": "node naukri-profile-refresh.js login"
+    "refresh:hide": "node naukri-profile-refresh.js --hide",
+    "login": "node naukri-profile-refresh.js login",
+    "login:naukri": "node naukri-profile-refresh.js login",
+    "login:indeed": "node auto-apply-runner.js indeed login",
+    "login:wellfound": "node auto-apply-runner.js wellfound login",
+    "naukri": "node auto-apply-runner.js naukri --show --live",
+    "naukri:dry": "node auto-apply-runner.js naukri --show",
+    "indeed": "node auto-apply-runner.js indeed --show --live",
+    "indeed:dry": "node auto-apply-runner.js indeed --show",
+    "wellfound": "node auto-apply-runner.js wellfound --show",
+    "mail:external-sites": "node send-external-sites.js",
+    "mail:send": "node send-external-sites.js --force"
   },
-  "keywords": ["naukri", "playwright", "automation"],
+  "keywords": [
+    "naukri",
+    "playwright",
+    "automation"
+  ],
   "author": "Project Contributors",
   "license": "ISC",
   "description": "Keeps your Naukri profile recently-updated by toggling the resume headline on a schedule",
@@ -14,5 +29,8 @@
     "playwright-core": "^1.61.1",
     "playwright-extra": "^4.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11"
   }
 }

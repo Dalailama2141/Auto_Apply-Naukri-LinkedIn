@@ -50,8 +50,8 @@ const answerFor = (label, CV) => {
     .replace(/\s+/g, ' ')
     .trim();
   const bank = [
-    [/first name|given name/i, (CV.name || '').split(' ')[0]],
-    [/last name|surname|family name/i, (CV.name || '').split(' ').slice(1).join(' ')],
+    [/first name|given name/i, CV.firstName || (CV.name || '').split(/\s+/)[0]],
+    [/last name|surname|family name/i, CV.lastName || (CV.name || '').split(/\s+/).slice(1).join(' ')],
     [/full name|^name$|your name|candidate name/i, CV.name],
     [/e-?mail/i, CV.email], // before any /address/ pattern
     [/phone|mobile|contact\s*(no|number)|telephone/i, CV.phone], // "Enter contact no" is common on Indian ATS forms
@@ -157,6 +157,45 @@ async function fillFields(page, CV, resumePath) {
     } catch (e) { /* one stubborn field must not abort the form */ }
   }
   return { count: fields.length, report, missed };
+}
+
+/** Open the Naukri handoff, capture the final company-site URL, and close it without filling. */
+async function captureExternalUrl(ctx, job) {
+  const page = await ctx.newPage();
+  let target = null;
+  try {
+    try {
+      const knownUrl = new URL(job.href);
+      if (!/naukri\.com$/i.test(knownUrl.hostname)) {
+        return { externalUrl: knownUrl.href, detail: 'captured redirect URL and skipped company form' };
+      }
+    } catch (e) {}
+
+    await page.goto(job.href, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForTimeout(3000);
+
+    const btn = page.locator('button, a').filter({ hasText: /apply on company site/i }).first();
+    if (!(await btn.count())) {
+      return { externalUrl: page.url(), detail: 'no company-site button found' };
+    }
+
+    const [popup] = await Promise.all([
+      ctx.waitForEvent('page', { timeout: 25000 }).catch(() => null),
+      btn.click({ timeout: 15000 }).catch(() => {}),
+    ]);
+    target = popup || page;
+    await target.waitForLoadState('domcontentloaded', { timeout: 60000 }).catch(() => {});
+    await target.waitForTimeout(4000);
+
+    const externalUrl = target.url() || page.url();
+    return { externalUrl, detail: 'captured external URL and skipped company form' };
+  } catch (e) {
+    if (/target page, context or browser has been closed/i.test(String(e.message || e))) throw e;
+    return { externalUrl: target?.url() || page.url(), detail: String(e.message || e).split('\n')[0].slice(0, 120) };
+  } finally {
+    if (target && target !== page) await target.close().catch(() => {});
+    await page.close().catch(() => {});
+  }
 }
 
 const SUBMIT_RE = /^(submit|submit application|apply|apply now|send application|send|finish|complete)$/i;
@@ -283,7 +322,7 @@ async function applyExternal(ctx, job, { CV, live, resumePath, log = () => {} })
 }
 
 module.exports = {
-  applyExternal, atsKind, answerFor, SUCCESS_RE, SUBMIT_RE,
+  applyExternal, captureExternalUrl, atsKind, answerFor, SUCCESS_RE, SUBMIT_RE,
   // exposed so external-apply.test.js can drive them against a local fake form
   fillFieldsForTest: fillFields, findSubmitForTest: findSubmit,
 };

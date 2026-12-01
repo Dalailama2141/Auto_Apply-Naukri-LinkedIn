@@ -28,6 +28,8 @@ if (!g('NAME') || !g('EMAIL')) {
 
 const CV = {
   name: g('NAME'),
+  firstName: g('FIRST_NAME') || g('NAME').split(/\s+/)[0],
+  lastName: g('LAST_NAME') || g('NAME').split(/\s+/).slice(1).join(' '),
   email: g('EMAIL'),
   phone: g('PHONE'),
   location: g('LOCATION'),
@@ -58,11 +60,13 @@ const CV = {
   startDate: `I can start within ${g('NOTICE_PERIOD')}.`,
 };
 
-const CREDS = { email: g('GOOGLE_EMAIL') || g('EMAIL'), password: g('GOOGLE_PASSWORD') };
+const CREDS = { email: g('GOOGLE_EMAIL') || g('EMAIL') };
 const geminiKey = g('GEMINI_KEY');
 const naukriProfileUrl = g('NAUKRI_PROFILE_URL', 'https://www.naukri.com/mnjuser/profile');
 // The PDF uploaded to the Naukri profile and attached to external application forms.
 // Relative names resolve against the repo folder; an absolute path is used as-is.
 const resumePath = path.resolve(__dirname, g('RESUME_FILE', 'Project Contributor.pdf'));
 
-module.exports = { CV, CREDS, geminiKey, naukriProfileUrl, resumePath };
+const externalSitesRecipient = g('EXTERNAL_SITES_EMAIL', 'your-email@example.com');
+
+module.exports = { CV, CREDS, geminiKey, naukriProfileUrl, resumePath, externalSitesRecipient };

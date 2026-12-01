@@ -3,14 +3,14 @@
  * =================================
  * HOW TO USE:
  * 1. Log in to indeed.com and open a job search, e.g.
- *    https://in.indeed.com/jobs?q=full+stack+developer&l=Remote
- *    (any search works — the script filters titles itself and only touches
- *    "Easily apply" jobs; external-site jobs are skipped).
+ *    https://in.indeed.com/jobs?q=full+stack+developer&l=Your City%2C+Maharashtra
+ *    (the script processes results without additional title filters; external-site
+ *    applications are captured and skipped).
  * 2. Open DevTools console (F12 → Console), paste this WHOLE file, press Enter.
  * 3. IMPORTANT — clicking Apply opens smartapply.indeed.com in a NEW TAB, and a
  *    pasted script cannot follow you into another tab. So the flow is:
- *      • On the SEARCH page the script finds the next matching "Easily apply"
- *        job and clicks Apply → the application form opens in a NEW TAB.
+ *      • On the SEARCH page the script opens the next unvisited job and clicks
+ *        Apply → the application form opens in a NEW TAB.
  *      • SWITCH TO THAT NEW TAB, open its console (F12), and PASTE THIS SAME
  *        FILE AGAIN — it detects the form, fills every step (contact info,
  *        resume, questions), and submits.
@@ -41,31 +41,12 @@
   // ======================= CONFIG =======================
   const CONFIG = {
     DRY_RUN: true,             // true = fill forms but never click final Submit. Flip to false when ready.
-    MAX_APPLICATIONS: 15,      // stop after this many submitted applications (tracked across pastes)
+    MAX_APPLICATIONS: 30,      // stop after this many submitted applications (tracked across pastes)
+    MAX_POST_AGE_DAYS: 14,
     MIN_DELAY_MS: 8000,        // wait between actions (randomized between min/max)
     MAX_DELAY_MS: 20000,
     geminiKey: __CFG.geminiKey || '',   // optional: Gemini API key for unmatched questions
 
-    // Job titles to apply to (case-insensitive substring match on the job title)
-    TITLE_KEYWORDS: [
-      'full stack', 'fullstack', 'full-stack', 'mern', 'backend', 'back end',
-      'frontend', 'front end', 'software engineer', 'software developer',
-      'web developer', 'ai engineer', 'ai developer', 'ai specialist',
-      'ml engineer', 'artificial intelligence', 'machine learning',
-      'generative ai', 'gen ai', 'genai', 'llm', 'agentic',
-      'react', 'node', 'javascript', 'js developer', 'js engineer',
-      'typescript', 'python', 'mobile',
-      'react native', 'sde', 'member of technical staff',
-    ],
-    // Skip jobs whose title contains any of these
-    TITLE_BLOCKLIST: [
-      // 'ai trainer' gig postings (DataAnnotation etc.): their apply wizard hangs at a
-      // never-resolving spinner, so they burn time without ever submitting
-      'trainer', 'annotation',
-      'senior', 'sr.', 'sr ', 'principal', 'director', 'manager', 'lead', 'devops',
-      'data engineer', 'qa', 'test', 'intern', 'designer', 'sales', 'marketing',
-      '.net', 'c#', 'php', 'ruby', 'golang', 'ios', 'android native', 'flutter',
-    ],
   };
 
   // ======================= CV DATA (from .env via the runner) =======================
@@ -139,6 +120,40 @@ ${CV.email} | ${CV.phone}`;
   const humanDelay = () => sleep(CONFIG.MIN_DELAY_MS + Math.random() * (CONFIG.MAX_DELAY_MS - CONFIG.MIN_DELAY_MS));
   const log = (...a) => console.log('%c[auto-apply]', 'color:#2557a7;font-weight:bold', ...a);
 
+  function postedAgeInDays(text) {
+    const value = String(text || '').replace(/\s+/g, ' ');
+    if (/\bposted\s+today\b/i.test(value)) return 0;
+    if (/\bposted\s+yesterday\b/i.test(value)) return 1;
+    const match = /\b(?:posted\b.{0,40}?)?(\d+)\+?\s*(hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?)\s+ago\b/i.exec(value);
+    if (!match) return null;
+    const amount = Number(match[1]);
+    const unit = match[2].toLowerCase();
+    if (/^(?:hour|hr)/.test(unit)) return 0;
+    if (/^day/.test(unit)) return amount;
+    if (/^(?:week|wk)/.test(unit)) return amount * 7;
+    if (/^(?:month|mo)/.test(unit)) return amount * 30;
+    return amount * 365;
+  }
+
+  function minimumExperienceYears(text) {
+    const value = String(text || '').replace(/[–—]/g, '-');
+    const patterns = [
+      /\b(?:minimum|min\.?|at least)(?:\s+of)?\s*(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b/i,
+      /\b(?:experience|exp)\s*(?:required|of|:)?\s*(\d+(?:\.\d+)?)\s*(?:-|to)\s*\d+(?:\.\d+)?\s*(?:years?|yrs?)\b/i,
+      /\b(\d+(?:\.\d+)?)\s*(?:-|to)\s*\d+(?:\.\d+)?\s*(?:years?|yrs?)\b(?:\s+of)?\s+(?:(?:work|professional|relevant|total)\s+)?experience\b/i,
+      /\b(\d+(?:\.\d+)?)\s*\+\s*(?:years?|yrs?)\b(?:\s+of)?\s+(?:(?:work|professional|relevant|total)\s+)?experience\b/i,
+      /\b(?:experience|exp)\s*(?:required|of|:)?\s*(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b/i,
+      /\b(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\s+(?:of\s+)?(?:(?:work|professional|relevant|total)\s+)?experience\b/i,
+      /\b(\d+(?:\.\d+)?)\s*(?:-|to)\s*\d+(?:\.\d+)?\s*(?:years?|yrs?)\b/i,
+      /\b(\d+(?:\.\d+)?)\s*\+\s*(?:years?|yrs?)\b/i,
+    ];
+    for (const pattern of patterns) {
+      const match = pattern.exec(value);
+      if (match) return Number(match[1]);
+    }
+    return null;
+  }
+
   // React-controlled inputs ignore plain .value writes — use the native setter + input event.
   function setValue(el, value) {
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype
@@ -168,6 +183,18 @@ ${CV.email} | ${CV.phone}`;
   function findButtonByText(root, regex) {
     return [...root.querySelectorAll('button, a[role="button"], [type="submit"]')]
       .find((b) => visible(b) && regex.test(b.textContent.trim()));
+  }
+
+  function findApplyControlByText(root, regex) {
+    return [...root.querySelectorAll('button, a, [role="button"], [type="submit"]')]
+      .find((el) => visible(el) && regex.test(
+        (el.getAttribute('aria-label') || el.innerText || el.textContent || '').trim()
+      ));
+  }
+
+  function isEasilyApplyControl(el) {
+    return [el.innerText, el.textContent, el.getAttribute('aria-label')]
+      .some((label) => /^easily apply$/i.test(String(label || '').replace(/\s+/g, ' ').trim()));
   }
 
   async function waitFor(fn, timeoutMs = 8000, pollMs = 300) {
@@ -212,13 +239,14 @@ ${CV.email} | ${CV.phone}`;
     // job cards on the search results page
     jobCards: '#mosaic-provider-jobcards li .job_seen_beacon, .job_seen_beacon',
     jobTitleLink: 'h2 a, h3 a, a.jcs-JobTitle, [data-testid="jobTitle"] a',
-    easilyApplyBadge: /easily apply/i,
+    jobDescription: '#jobDescriptionText, [data-testid="jobDescriptionText"], .jobsearch-JobComponent-description',
     // right-hand detail pane. Indeed dropped #indeedApplyButton — the button now
     // has a random hash id, so match by aria-label with text as final fallback.
-    applyButton: '#indeedApplyButton, button[id*="indeedApply" i], button[aria-label*="apply with indeed" i], button[aria-label*="apply now" i]',
-    applyButtonText: /apply now|easily apply|apply with indeed/i,
-    alreadyApplied: /\bapplied\b/i,   // "Applied" chip; note "Easily apply" does NOT contain "applied"
-    nextPage: 'a[data-testid="pagination-page-next"]',
+    applyButton: '#indeedApplyButton, button[id*="indeedApply" i], button[aria-label*="apply with indeed" i]',
+    applyButtonText: /apply with indeed/i,
+    externalApplyText: /apply now|apply on (?:the )?(?:company|employer)(?:'s)? (?:site|website)|apply externally|company website/i,
+    alreadyApplied: /\bapplied\b/i,
+    nextPage: '[data-testid="pagination-page-next"]',
     // smartapply form flow
     continueText: /^continue$|^next$|review your application|^review$/i,
     submitText: /submit( your)? application|^submit$/i,
@@ -233,18 +261,20 @@ ${CV.email} | ${CV.phone}`;
   const state = JSON.parse(localStorage.getItem(STORE_KEY) || '{"seen":[],"submitted":0}');
   const saveState = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
 
-  const titleOk = (t) => {
-    const lower = t.toLowerCase();
-    return CONFIG.TITLE_KEYWORDS.some((k) => lower.includes(k)) &&
-           !CONFIG.TITLE_BLOCKLIST.some((k) => lower.includes(k));
-  };
-
   // ======================= MODE 1: SEARCH RESULTS PAGE =======================
-  // Finds the next matching "Easily apply" job, opens its detail pane, clicks
+  // Finds the next unvisited job, opens its detail pane, clicks
   // Apply. That navigates to smartapply.indeed.com and this script dies —
   // paste the same file again there to fill the form.
   async function runSearchPage() {
-    log(`SEARCH mode. Seen so far: ${state.seen.length} jobs. After Apply is clicked the form opens in a NEW TAB — paste this file again in that tab's console.`);
+    log(`SEARCH mode. Seen so far: ${state.seen.length} jobs. Apply opens an Indeed form or an external company site; external URLs are captured automatically.`);
+
+    const resultsReady = await waitFor(() =>
+      [...document.querySelectorAll(SELECTORS.jobCards)].some(visible) ||
+      [...document.querySelectorAll(SELECTORS.nextPage)].some(visible), 30000);
+    if (!resultsReady) {
+      log('No more pages. Search results did not render.');
+      return;
+    }
 
     while (true) {
       const cards = [...document.querySelectorAll(SELECTORS.jobCards)].filter(visible);
@@ -256,24 +286,26 @@ ${CV.email} | ${CV.phone}`;
         const title = link.textContent.replace(/\s+/g, ' ').trim();
         const jk = link.getAttribute('data-jk') || (link.href.match(/jk=([a-f0-9]+)/i) || [])[1] || link.href;
         if (state.seen.includes(jk)) continue;
-        if (!titleOk(title)) continue;
-        if (!SELECTORS.easilyApplyBadge.test(card.textContent)) continue;   // external-site jobs: skip
+        // External jobs are handled after clicking Apply: the runner detects the
+        // company-site redirect, records it, closes that tab, and continues here.
         if (SELECTORS.alreadyApplied.test(card.textContent.trim())) continue;
-        next = { card, link, title, jk };
+        next = { card, link, title, jk, cardText: card.innerText || card.textContent || '' };
         break;
       }
 
       if (!next) {
         const sample = cards.slice(0, 3).map((c) =>
           `"${(c.querySelector(SELECTORS.jobTitleLink)?.textContent || '?').trim().slice(0, 40)}"`).join(', ');
-        log(`(this page: ${cards.length} cards, 0 match — sample: ${sample})`);
+        log(`(this page: ${cards.length} cards, no unvisited jobs — sample: ${sample})`);
         const nextBtn = document.querySelector(SELECTORS.nextPage);
         if (nextBtn && visible(nextBtn)) {
-          log('🌐 Next results page… (Indeed paginates with a full page load — PASTE THE SCRIPT AGAIN when it loads)');
+          log('🌐 All jobs on this page were processed. Opening the next results page.');
+          nextBtn.scrollIntoView({ block: 'center' });
+          await sleep(400);
           nextBtn.click();
           return;
         }
-        log('No more pages. Change your search query/filters and paste again.');
+        log('No more result pages. Change the search query and paste again.');
         return;
       }
 
@@ -285,16 +317,43 @@ ${CV.email} | ${CV.phone}`;
       next.link.click();                              // opens right-hand detail pane (same page)
       await sleep(3000);
 
-      const applyBtn = await waitFor(() =>
+      const description = document.querySelector(SELECTORS.jobDescription);
+      const descriptionText = description ? (description.innerText || description.textContent || '') : '';
+      const postedAge = postedAgeInDays(next.cardText) ?? postedAgeInDays(descriptionText);
+      if (postedAge !== null && postedAge >= CONFIG.MAX_POST_AGE_DAYS) {
+        log(`  ↩ posted ${postedAge} days ago (limit ${CONFIG.MAX_POST_AGE_DAYS}) — skipping.`);
+        continue;
+      }
+      const minimumYears = minimumExperienceYears(`${next.cardText}\n${descriptionText}`);
+      if (minimumYears !== null && minimumYears > 2) {
+        log(`  ↩ minimum experience ${minimumYears} years exceeds 2 — skipping.`);
+        continue;
+      }
+
+      const foundApplyBtn = await waitFor(() =>
         document.querySelector(SELECTORS.applyButton) ||
-        findButtonByText(document, SELECTORS.applyButtonText));
+        findButtonByText(document, SELECTORS.applyButtonText), 5000);
+      const applyBtn = foundApplyBtn && !isEasilyApplyControl(foundApplyBtn) ? foundApplyBtn : null;
+      if (foundApplyBtn && !applyBtn) log('  ↩ ignoring the exact "Easily Apply" control label.');
 
-      if (!applyBtn) { log('  ⚠ no Apply button in pane (external job?) — next.'); continue; }
-      if (SELECTORS.alreadyApplied.test(applyBtn.textContent.trim())) { log('  already applied — next.'); continue; }
+      if (applyBtn && SELECTORS.alreadyApplied.test(applyBtn.textContent.trim())) {
+        log('  already applied — next.');
+        continue;
+      }
 
-      log(`  🖱 clicking Apply — the form opens in a NEW TAB. Switch to that tab and PASTE THIS FILE AGAIN in ITS console.`);
+      const fallbackApplyBtn = applyBtn ? null : await waitFor(
+        () => findApplyControlByText(document, SELECTORS.externalApplyText), 3000);
+      if (!applyBtn && !fallbackApplyBtn) {
+        log(`📄 NO INDEED APPLY | ${next.title} | ${next.link.href}`);
+        log('  ⚠ no Indeed or company Apply control found; recorded the job URL and moving on.');
+        continue;
+      }
+
+      log(applyBtn
+        ? '  🖱 clicking Indeed Apply; its form is followed in a new tab.'
+        : '  🔗 opening company Apply link; its destination URL will be recorded.');
       await sleep(1500);
-      applyBtn.click();
+      (applyBtn || fallbackApplyBtn).click();
       return;                                          // form opens in a new tab — this instance is done
     }
   }
